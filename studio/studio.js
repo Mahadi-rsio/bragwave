@@ -14,6 +14,7 @@ const labels = {
 }
 let graph
 let defaults
+let plugins
 let source
 let approval
 const catalog = select('plugins')
@@ -27,7 +28,7 @@ function BlueprintGraph({ steps, selected }) {
   const nodes = selected.flatMap((plugin, column) => {
     const items = plugin === 'private-photo'
       ? steps.map(step => ({ id: step.id, text: labels[step.kind] ?? step.id }))
-      : [{ id: 'health-check', text: 'GET /api/bragwave/health' }]
+      : [{ id: plugin, text: `${plugins[plugin].method} /${plugins[plugin].route}` }]
     return items.map((item, row) => ({
       id: plugin + ':' + item.id,
       position: { x: column * 245, y: row * 85 },
@@ -53,8 +54,7 @@ function FitGraph() {
 function renderGraph() {
   const selected = selectedPlugins()
   canvas.render(createElement(BlueprintGraph, { key: selected.join(','), steps: graph.steps?.length ? graph.steps : defaults.steps, selected }))
-  select('usage').textContent = selected.map(plugin => plugin === 'private-photo'
-    ? 'await api.photos.upload({ file })' : 'await api.health.check()').join('\n')
+  select('usage').textContent = selected.map(plugin => plugins[plugin].usage).join('\n')
 }
 
 const preview = select('preview')
@@ -145,6 +145,7 @@ try {
   const result = await request('/api/blueprint')
   source = result.body
   defaults = result.defaults
+  plugins = result.plugins
   graph = JSON.parse(source)
   limit.value = graph.maxBytes ?? 10485760
   select('client-path').textContent = result.client

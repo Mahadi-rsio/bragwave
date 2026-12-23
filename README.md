@@ -36,6 +36,7 @@ Open the loopback URL printed by Studio. The React Flow canvas shows the selecte
 
 - **Private photo upload** installs sharp when needed and generates a native upload route, a typed client, and a photo receipt contract. It uses the developer-owned adapter described below.
 - **Health check** installs Zod when needed and generates `GET /api/bragwave/health`, a shared runtime schema, and the typed `await api.health.check()` client.
+- **Text Stats** shares the Zod dependency and generates `POST /api/bragwave/text-stats`. Call `await api.textStats.analyze({ text: "Hello world" })` for `{ words: 2, characters: 11 }`. It counts whitespace-separated words and Unicode code points, including spaces.
 
 The CLI can run from the app, one of its subdirectories, or a workspace root with one discoverable Next.js app. If several apps match, it prints their paths so you can pass `--project`. Dependency installation supports npm and pnpm. Plugin choices are stored in the versioned blueprint and resolved to built-in versions in `.bragwave/plugins.lock.json`. An already-applied plugin cannot be deselected in this version.
 

@@ -61,7 +61,7 @@ try {
     assert.ok(token)
     const draft = JSON.parse(first)
     draft.maxBytes = 100
-    draft.plugins.push('health-check')
+    draft.plugins.push('health-check', 'text-stats')
     const body = JSON.stringify(draft, null, 2) + '\n'
     const headers = { origin: base, 'x-studio-token': token, 'content-type': 'application/json' }
     const post = (action, data, requestHeaders = headers) =>
@@ -103,6 +103,18 @@ try {
     const health = await fetch(base + '/api/bragwave/health')
     assert.equal(health.status, 200)
     assert.deepEqual(await health.json(), { status: 'ok' })
+    const stats = input => fetch(base + '/api/bragwave/text-stats', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
+    })
+    const result = await stats({ text: 'Hello world' })
+    assert.equal(result.status, 200)
+    assert.deepEqual(await result.json(), { words: 2, characters: 11 })
+    const empty = await stats({ text: '' })
+    assert.deepEqual(await empty.json(), { words: 0, characters: 0 })
+    await checkTextStatsClient(base)
+    assert.equal((await stats({ text: 42 })).status, 400)
+    assert.equal((await stats({ text: 'x'.repeat(1001) })).status, 400)
+    assert.equal((await stats({ text: 'x'.repeat(8192) })).status, 413)
     assert.equal((await upload(png, cookie)).status, 401)
   })
   await withServer(next('dev'), base, async () => {
@@ -146,5 +158,27 @@ async function withServer(server, base, test) {
   } finally {
     server.kill()
     await exited
+  }
+}
+
+async function checkTextStatsClient(base) {
+  const require = createRequire(join(consumer, 'package.json'))
+  const { transpileModule, ModuleKind } = require('typescript')
+  const target = join(consumer, '.client-test')
+  mkdirSync(target)
+  for (const name of ['text-stats-client', 'text-stats-schema']) {
+    const source = readFileSync(join(consumer, 'lib/bragwave', name + '.ts'), 'utf8')
+    const { outputText } = transpileModule(source, { compilerOptions: { module: ModuleKind.CommonJS } })
+    writeFileSync(join(target, name + '.js'), outputText)
+  }
+  const { textStats } = require(join(target, 'text-stats-client.js'))
+  const fetchHttp = globalThis.fetch
+  try {
+    globalThis.fetch = (path, options) => fetchHttp(new URL(path, base), options)
+    assert.deepEqual(await textStats.analyze({ text: 'hello 🌊' }), { words: 2, characters: 7 })
+    await assert.rejects(textStats.analyze({ text: 42 }))
+  } finally {
+    globalThis.fetch = fetchHttp
+    rmSync(target, { recursive: true, force: true })
   }
 }

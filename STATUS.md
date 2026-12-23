@@ -1,6 +1,6 @@
 # Implementation record
 
-The first local slice generates a native Next.js upload route and typed client from a private-photo blueprint. PhotoVault is the independent consumer. The fixture uses a development-only session and private filesystem storage. The blueprint can select the built-in Photo Upload and Health Check plugins. The React Flow canvas renders the selected operations, and Apply installs the required runtime packages before writing the generated files.
+The first local slice generates a native Next.js upload route and typed client from a private-photo blueprint. PhotoVault is the independent consumer. The fixture uses a development-only session and private filesystem storage. The blueprint can select the built-in Photo Upload, Health Check, and Text Stats plugins. The React Flow canvas renders the selected operations, and Apply installs the required runtime packages before writing the generated files.
 
 - [x] A • Packed CLI and v1 private-upload validator
 - [ ] B • Generated Next.js upload and typed client. The local fixture is working. Real session and database adapters are pending.
@@ -27,3 +27,11 @@ Next acceptance test — install a real local Better Auth session and PostgreSQL
 - The packed integration test covers discovery from a workspace root, Sharp installation through Photo Upload, Zod preview and installation through Health Check, and both generated routes running after Studio is removed.
 - Dependency install currently supports npm and pnpm. Package manager mutations are separate from generated-file rollback. Plugin removal, custom plugin loading, and persistent canvas layout remain pending.
 - `TMPDIR=/workspace/scratch pnpm test` passed. A headless Chromium check rendered five upload nodes and four edges, selected Health Check, and displayed the Zod dependency preview.
+
+
+## Text Stats plugin · 2026-12-23
+
+- Baseline `2ffd6c6` with local changes. Text Stats adds a stateless Next.js route, bounded JSON input, shared Zod contracts, and a typed client. The React Flow node and usage example come from the plugin catalog.
+- The packed test selects Text Stats alongside Health Check, checks that Zod is installed once, exercises the generated client, and checks invalid and oversized inputs. A focused compile check generated only Text Stats from a standalone blueprint using the `src/app` layout.
+- No external provider is needed and no remote writes were performed.
+- `TMPDIR=/workspace/scratch pnpm test` passed after the plugin was registered. Next acceptance test for the upload roadmap remains a browser upload backed by Better Auth and PostgreSQL.
