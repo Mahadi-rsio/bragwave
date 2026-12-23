@@ -3,10 +3,11 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { parseArgs } from 'node:util'
-import { compile, plugins, preset, validate } from './compiler.js'
+import { compile, parseBlueprint, plugins, preset, validate } from './compiler.js'
 import { apply, discover, installPlan, plan, read, safe } from './workspace.js'
 
-const blueprint = '.bragwave/upload.json'
+const defaultBlueprint = '.bragwave/blueprint.json'
+const legacyBlueprint = '.bragwave/upload.json'
 const commands = ['init', 'validate', 'plan', 'generate', 'dev']
 
 async function main() {
@@ -21,6 +22,9 @@ async function main() {
   }
   if (!commands.includes(command) || positionals.length !== 1) throw new Error('Unknown command. Run bragwave --help.')
   const { root, app } = discover(values.project ?? process.cwd())
+
+  const blueprint = read(root, defaultBlueprint) === null && read(root, legacyBlueprint) !== null
+    ? legacyBlueprint : defaultBlueprint
 
   function source() {
     const body = read(root, blueprint)
@@ -37,7 +41,11 @@ async function main() {
         if (read(root, route) !== null) throw new Error(`Route collision: ${route}`)
       }
     }
-    const changes = plan(root, files)
+    const lib = app === 'app' ? 'lib/bragwave' : 'src/lib/bragwave'
+    const retired = new Set([ `${app}/api/photos/upload/route.ts`, `${lib}/photo-client.ts`,
+      `${lib}/photo-schema.ts`, `${lib}/server/generated/upload.ts`, `${lib}/server/generated/image.ts`,
+      '.bragwave/source-map.json' ])
+    const changes = plan(root, files, retired)
     const before = read(root, blueprint)
     if (before !== body) changes.unshift({ path: blueprint, before, after: body })
     const dependencies = Object.assign({}, ...graph.plugins.map(plugin => plugins[plugin].dependencies))
@@ -52,7 +60,7 @@ async function main() {
     if (values.plan) return
     mkdirSync(safe(root, '.bragwave'), { recursive: true })
     writeFileSync(safe(root, blueprint), preset, { flag: 'wx' })
-    return console.log('Initialized the private photo upload blueprint.')
+    return console.log('Initialized the Starter blueprint.')
   }
   if (command === 'validate') {
     console.log(JSON.stringify(validate(source()), null, 2))
@@ -94,7 +102,7 @@ async function main() {
         return res.end(asset(req.url === '/studio.css' ? '../studio/studio.css' : './' + req.url!.slice(1)))
       }
       if (req.method === 'GET' && req.url === '/api/blueprint') {
-        return send(200, { body: source(), defaults: JSON.parse(preset), plugins, project: root, client: `${app === 'app' ? 'lib' : 'src/lib'}/bragwave/client.ts` })
+        return send(200, { body: source(), graph: parseBlueprint(source()), plugins, project: root, client: `${app === 'app' ? 'lib' : 'src/lib'}/bragwave/client.ts` })
       }
       if (req.method !== 'POST' || !['/api/plan', '/api/apply'].includes(req.url ?? '')) return send(404, {})
       if (req.headers.origin !== `http://${host}` || req.headers['x-studio-token'] !== token) return send(403, {})

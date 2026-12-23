@@ -1,10 +1,10 @@
 # Implementation record
 
-The first local slice generates a native Next.js upload route and typed client from a private-photo blueprint. PhotoVault is the independent consumer. The fixture uses a development-only session and private filesystem storage. The blueprint can select the built-in Photo Upload, Health Check, and Text Stats plugins. The React Flow canvas renders the selected operations, and Apply installs the required runtime packages before writing the generated files.
+The current Studio starter uses Health Check, Text Stats, and Text Transform. Text Transform builds a Next.js route from a two-edge workflow authored in React Flow. Photo Upload is retired from the current catalog. The upload milestones below record the previous prototype.
 
 - [x] A • Packed CLI and v1 private-upload validator
 - [ ] B • Generated Next.js upload and typed client. The local fixture is working. Real session and database adapters are pending.
-- [ ] C • Visual workflow. React Flow, plugin selection, editable file size, dependency preview, and apply are implemented. Editable wiring and traces are pending.
+- [ ] C • Visual workflow. Text Transform supports editable connections, dependency preview, and apply. General-purpose wiring and traces are pending.
 - [ ] D • Independent Next.js app with real local auth and PostgreSQL. The app builds after uninstalling Studio.
 - [ ] E • SaaS features
 - [ ] F • Release checks
@@ -35,3 +35,10 @@ Next acceptance test — install a real local Better Auth session and PostgreSQL
 - The packed test selects Text Stats alongside Health Check, checks that Zod is installed once, exercises the generated client, and checks invalid and oversized inputs. A focused compile check generated only Text Stats from a standalone blueprint using the `src/app` layout.
 - No external provider is needed and no remote writes were performed.
 - `TMPDIR=/workspace/scratch pnpm test` passed after the plugin was registered. Next acceptance test for the upload roadmap remains a browser upload backed by Better Auth and PostgreSQL.
+
+## Connectable Text Transform · 2026-12-23
+
+- Baseline `0402a33` with local changes. React Flow captures a two-edge text workflow. The compiler validates it and emits the selected uppercase or lowercase operation. The starter now uses Health Check and the example home page works with any selection.
+- Photo Upload was removed from the built-in catalog, templates, and demo. Older blueprint filenames still load, and existing upload files and package dependencies are retained.
+- `TMPDIR=/workspace/scratch pnpm test` passed. The packed test rejects invalid connections, verifies that rewiring changes the generated code, and calls the resulting Next.js route after Studio is removed. Headless Chromium verified mouse and touch drags and previewed the connected workflow.
+- No remote writes or external provider actions. The next graph acceptance test is connecting independently reusable nodes across plugins with compatible ports.

@@ -1,5 +1,7 @@
 # 04 • PhotoVault runtime contract
 
+This is the archived runtime design. Photo Upload has been retired from the current Studio catalog.
+
 Run PhotoVault as a single Next.js App Router app. Generate `POST /api/photos/upload` as a native Route Handler in the Node.js runtime. Reuse compatible auth or mount Better Auth at `/api/auth/[...all]` through a Next.js Route Handler. Check for route collisions and test real browser sessions on the same origin. The app must build and run with Studio stopped and removed. Hono, Cloudflare Workers and a reverse proxy are deferred.
 
 ## One request end to end

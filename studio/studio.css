@@ -28,3 +28,18 @@ details { margin-top: 10px; }
 summary { cursor: pointer; overflow-wrap: anywhere; }
 pre { overflow: auto; max-height: 420px; background: #121821; padding: 12px; }
 @media (max-width: 680px) { .workspace { grid-template-columns: 1fr; } }
+
+.transform-node {
+  min-width: 126px;
+  padding: 12px 8px;
+  text-align: center;
+  background: #171d29;
+  border: 1px solid #6b83ae;
+  border-radius: 8px;
+}
+.transform-node .react-flow__handle {
+  width: 18px;
+  height: 18px;
+  background: #91aef0;
+  border: 2px solid #171d29;
+}

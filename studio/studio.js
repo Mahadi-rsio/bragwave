@@ -1,19 +1,12 @@
 import { createElement, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Background, Controls, ReactFlow, useNodesState, useReactFlow } from '@xyflow/react'
+import { Background, Controls, Handle, Position, ReactFlow, useNodesState, useReactFlow } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 
 const select = id => document.getElementById(id)
 const token = document.querySelector('meta[name=studio-token]').content
-const labels = {
-  'auth.session': 'Verify session',
-  'image.validate': 'Validate image',
-  'storage.put': 'Store private object',
-  'db.photo': 'Save owner metadata',
-  'http.respond': 'Return photo receipt',
-}
 let graph
-let defaults
+let connections = []
 let plugins
 let source
 let approval
@@ -24,25 +17,68 @@ function selectedPlugins() {
   return [...catalog.querySelectorAll('input:checked')].map(input => input.value)
 }
 
-function BlueprintGraph({ steps, selected }) {
+function TransformNode({ data }) {
+  return createElement('div', { className: 'transform-node' },
+    data.input && createElement(Handle, { type: 'target', position: Position.Top, title: 'Text input' }),
+    data.label,
+    data.output && createElement(Handle, { type: 'source', position: Position.Bottom, title: 'Text output' }),
+  )
+}
+
+const nodeTypes = { transform: TransformNode }
+const operationIds = new Set(['text-transform:uppercase', 'text-transform:lowercase'])
+
+function BlueprintGraph({ selected, links }) {
   const nodes = selected.flatMap((plugin, column) => {
-    const items = plugin === 'private-photo'
-      ? steps.map(step => ({ id: step.id, text: labels[step.kind] ?? step.id }))
-      : [{ id: plugin, text: `${plugins[plugin].method} /${plugins[plugin].route}` }]
-    return items.map((item, row) => ({
-      id: plugin + ':' + item.id,
-      position: { x: column * 245, y: row * 85 },
-      data: { label: item.text },
+    const metadata = plugins[plugin]
+    const x = column * 280
+    if (!metadata.nodes) return [{
+      id: plugin, position: { x, y: 0 }, connectable: false,
+      data: { label: `${metadata.method} /${metadata.route}` },
+    }]
+    const layout = {
+      request: { x, y: 0 },
+      uppercase: { x: x - 80, y: 100 },
+      lowercase: { x: x + 80, y: 100 },
+      response: { x, y: 200 },
+    }
+    return metadata.nodes.map(node => ({
+      id: plugin + ':' + node.id, type: 'transform', position: layout[node.id], data: node,
     }))
   })
-  const edges = nodes.slice(1).flatMap((node, index) => node.id.startsWith('private-photo:')
-    ? [{ id: node.id, source: nodes[index].id, target: node.id }]
-    : [])
+  const edges = selected.includes('text-transform') ? links.map(({ source, target }) => ({
+    id: source + ':' + target, source: 'text-transform:' + source, target: 'text-transform:' + target,
+  })) : []
   const [positions, , onNodesChange] = useNodesState(nodes)
+  const allowed = ({ source, target }) => source === 'text-transform:request' && operationIds.has(target)
+    || operationIds.has(source) && target === 'text-transform:response'
+
   return createElement(ReactFlow, {
-    nodes: positions, edges, onNodesChange, fitView: true, nodesConnectable: false,
-    deleteKeyCode: null, colorMode: 'dark', minZoom: 0.35,
+    nodes: positions, edges, nodeTypes, onNodesChange, fitView: true, connectOnClick: true,
+    isValidConnection: allowed, colorMode: 'dark', minZoom: 0.35,
+    onConnect(connection) {
+      if (!allowed(connection) || busy) return
+      const { source, target } = connection
+      const operation = (operationIds.has(source) ? source : target).split(':')[1]
+      const link = { source: source.split(':')[1], target: target.split(':')[1] }
+      setConnections([
+        ...connections.filter(edge => (edge.source === operation || edge.target === operation) &&
+          edge.source !== link.source && edge.target !== link.target),
+        link,
+      ])
+    },
+    onEdgesDelete(deleted) {
+      if (busy) return
+      const ids = new Set(deleted.map(edge => edge.id))
+      setConnections(connections.filter(edge => !ids.has(edge.source + ':' + edge.target)))
+    },
   }, createElement(FitGraph), createElement(Background), createElement(Controls, { showInteractive: false }))
+}
+
+function setConnections(next) {
+  connections = next
+  invalidate()
+  renderGraph()
 }
 
 function FitGraph() {
@@ -53,13 +89,15 @@ function FitGraph() {
 
 function renderGraph() {
   const selected = selectedPlugins()
-  canvas.render(createElement(BlueprintGraph, { key: selected.join(','), steps: graph.steps?.length ? graph.steps : defaults.steps, selected }))
+  canvas.render(createElement(BlueprintGraph, { key: selected.join(','), selected, links: connections }))
+  select('connection-help').hidden = !selected.includes('text-transform')
   select('usage').textContent = selected.map(plugin => plugins[plugin].usage).join('\n')
 }
 
 const preview = select('preview')
 const apply = select('apply')
-const limit = select('limit')
+const clear = select('clear-connections')
+let busy = false
 const status = select('status')
 const changes = select('changes')
 
@@ -76,8 +114,10 @@ async function request(path, payload) {
 
 function body() {
   const plugins = selectedPlugins()
-  if (limit.valueAsNumber === graph.maxBytes && JSON.stringify(plugins) === JSON.stringify(graph.plugins ?? ['private-photo'])) return source
-  return JSON.stringify({ ...graph, plugins, steps: graph.steps?.length ? graph.steps : defaults.steps, maxBytes: limit.valueAsNumber }, null, 2) + '\n'
+  const draft = { version: graph.version, id: graph.id, plugins }
+  if (plugins.includes('text-transform')) draft.connections = connections
+  const previous = JSON.parse(source)
+  return JSON.stringify(draft) === JSON.stringify(previous) ? source : JSON.stringify(draft, null, 2) + '\n'
 }
 
 function invalidate() {
@@ -99,14 +139,13 @@ function showChanges(items) {
   }
 }
 
-limit.addEventListener('input', invalidate)
+clear.addEventListener('click', () => { if (!busy) setConnections([]) })
 catalog.addEventListener('change', () => {
   invalidate()
   renderGraph()
 })
 preview.addEventListener('click', async () => {
   invalidate()
-  if (!limit.reportValidity()) return
   const draft = body()
   preview.disabled = true
   try {
@@ -124,7 +163,8 @@ preview.addEventListener('click', async () => {
   }
 })
 apply.addEventListener('click', async () => {
-  apply.disabled = preview.disabled = limit.disabled = true
+  busy = true
+  apply.disabled = preview.disabled = clear.disabled = true
   for (const input of catalog.querySelectorAll('input')) input.disabled = true
   try {
     const draft = body()
@@ -136,7 +176,8 @@ apply.addEventListener('click', async () => {
   } catch (error) {
     status.textContent = error.message
   } finally {
-    preview.disabled = limit.disabled = false
+    busy = false
+    preview.disabled = clear.disabled = false
     for (const input of catalog.querySelectorAll('input')) input.disabled = false
   }
 })
@@ -144,10 +185,9 @@ apply.addEventListener('click', async () => {
 try {
   const result = await request('/api/blueprint')
   source = result.body
-  defaults = result.defaults
   plugins = result.plugins
-  graph = JSON.parse(source)
-  limit.value = graph.maxBytes ?? 10485760
+  graph = result.graph
+  connections = graph.connections ?? []
   select('client-path').textContent = result.client
   select('project').textContent = result.project
   for (const [id, plugin] of Object.entries(result.plugins)) {
@@ -155,12 +195,12 @@ try {
     const checkbox = document.createElement('input')
     checkbox.type = 'checkbox'
     checkbox.value = id
-    checkbox.checked = (graph.plugins ?? ['private-photo']).includes(id)
+    checkbox.checked = graph.plugins.includes(id)
     label.append(checkbox, plugin.title)
     catalog.append(label)
   }
   renderGraph()
 } catch (error) {
-  preview.disabled = limit.disabled = true
+  preview.disabled = clear.disabled = true
   status.textContent = error.message
 }

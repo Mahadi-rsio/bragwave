@@ -96,13 +96,16 @@ const digest = (value: string) => createHash('sha256').update(value).digest('hex
 const manifest = '.bragwave/generated.json'
 type Change = { path: string; before: string | null; after: string }
 
-export function plan(root: string, files: Map<string, string>): Change[] {
+export function plan(root: string, files: Map<string, string>, retired: ReadonlySet<string>): Change[] {
   const hashes = JSON.parse(read(root, manifest) ?? '{}')
   for (const path of Object.keys(hashes)) {
-    if (!files.has(path)) throw new Error('Removing an applied plugin is not supported. Keep its selection in the blueprint.')
+    if (!files.has(path) && !retired.has(path)) throw new Error('Removing an applied plugin is not supported. Keep its selection in the blueprint.')
   }
   const changes: Change[] = []
-  const next = Object.fromEntries([...files].map(([path, body]) => [path, digest(body)]))
+  const next = {
+    ...Object.fromEntries(Object.entries(hashes).filter(([path]) => retired.has(path))),
+    ...Object.fromEntries([...files].map(([path, body]) => [path, digest(body)])),
+  }
   for (const [path, after] of [...files, [manifest, JSON.stringify(next, null, 2) + '\n']]) {
     const before = read(root, path)
     if (path !== manifest && before !== null && hashes[path] !== digest(before)) {
