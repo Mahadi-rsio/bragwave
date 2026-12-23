@@ -56,6 +56,9 @@ try {
   assert.throws(() => cli('generate', '--apply'))
   assert.match(readFileSync(route, 'utf8'), /developer edit/)
   writeFileSync(route, generated)
+  const databasePath = join(consumer, 'test.sqlite')
+  const writeToken = 'fixture-database-write'
+  writeFileSync(join(consumer, '.env.local'), 'BRAGWAVE_SQLITE_PATH=test.sqlite\n')
   const studio = spawn(process.execPath, ['node_modules/@bragwave/studio/dist/cli.js', 'dev'], { cwd: consumer, stdio: 'inherit' })
   await withServer(studio, 'http://127.0.0.1:4500', async base => {
     const html = await (await fetch(base)).text()
@@ -76,6 +79,12 @@ try {
     const post = (action, data, requestHeaders = headers) =>
       fetch(base + '/api/' + action, { method: 'POST', headers: requestHeaders, body: JSON.stringify(data) })
     assert.equal((await post('plan', { body }, { ...headers, origin: 'https://example.com' })).status, 403)
+    assert.equal((await post('database/test', { provider: 'sqlite' })).status, 400)
+    const setup = new DatabaseSync(databasePath)
+    setup.close()
+    const connected = await post('database/test', { provider: 'sqlite' })
+    assert.equal(connected.status, 200)
+    assert.deepEqual(await connected.json(), { connected: true })
     const invalid = { ...draft, connections: [{ source: 'uppercase', target: 'request' }] }
     const rejected = await post('plan', { body: JSON.stringify(invalid) })
     assert.equal(rejected.status, 400)
@@ -146,6 +155,31 @@ try {
     workflow.workflow.nodes[0].position.x += 50
     const layoutOnly = await post('plan', { body: JSON.stringify(workflow, null, 2) + '\n', base: v2 })
     assert.deepEqual((await layoutOnly.json()).changes.map(change => change.path), ['.bragwave/blueprint.json'])
+    const responseEdge = workflow.workflow.edges.find(edge => edge.target === 'response')
+    assert.ok(responseEdge)
+    workflow.workflow.nodes.push({ id: 'save-text', kind: 'save-text', position: { x: 0, y: 250 } })
+    responseEdge.target = 'save-text'
+    workflow.workflow.edges.push({ source: 'save-text', sourcePort: 'text', target: 'response', targetPort: 'text' })
+    const withoutDatabase = { ...workflow, plugins: workflow.plugins.filter(plugin => plugin !== 'database') }
+    const requiresDb = await post('plan', { body: JSON.stringify(withoutDatabase) })
+    assert.match((await requiresDb.json()).error, /configure Database Connector/)
+    workflow.extensions.push({ ...workflow.extensions[0], id: 'unused-text' })
+    const withStorage = JSON.stringify(workflow)
+    const storagePreview = await (await post('plan', { body: withStorage, base: v2 })).json()
+    assert.equal((await post('apply', { body: withStorage, base: v2, approval: storagePreview.approval })).status, 200)
+    workflow.extensions.pop()
+    const withoutUnused = JSON.stringify(workflow)
+    const schemaPath = 'lib/bragwave/schemas/unused-text.ts'
+    const original = readFileSync(join(consumer, schemaPath), 'utf8')
+    writeFileSync(join(consumer, schemaPath), original + '// local edit\n')
+    const conflict = await post('plan', { body: withoutUnused, base: withStorage })
+    assert.match((await conflict.json()).error, /has local edits/)
+    writeFileSync(join(consumer, schemaPath), original)
+    const removePreview = await (await post('plan', { body: withoutUnused, base: withStorage })).json()
+    assert.equal(removePreview.changes.find(change => change.path === schemaPath)?.after, null)
+    assert.equal((await post('apply', { body: withoutUnused, base: withStorage, approval: removePreview.approval })).status, 200)
+    assert.throws(() => readFileSync(join(consumer, schemaPath)), { code: 'ENOENT' })
+
 
   })
 
@@ -171,9 +205,9 @@ export async function POST(request: Request) {
   writeFileSync(file, sqliteBlueprint)
   cli('generate', '--apply')
 
-  const databasePath = join(consumer, 'test.sqlite')
   const database = new DatabaseSync(databasePath)
   database.exec(readFileSync(join(consumer, '.bragwave/sql/notes.sql'), 'utf8'))
+  database.exec(readFileSync(join(consumer, '.bragwave/sql/workflow-text.sql'), 'utf8'))
   assert.equal((database.prepare('SELECT COUNT(*) AS count FROM bragwave_notes').get()).count, 0)
   database.close()
 
@@ -182,7 +216,7 @@ export async function POST(request: Request) {
   const port = process.env.PHOTOVAULT_TEST_PORT ?? '4619'
   const base = 'http://127.0.0.1:' + port
   const next = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', port], {
-    cwd: consumer, stdio: 'inherit', env: { ...process.env, BRAGWAVE_SQLITE_PATH: databasePath },
+    cwd: consumer, stdio: 'inherit', env: { ...process.env, BRAGWAVE_SQLITE_PATH: databasePath, BRAGWAVE_DATABASE_WRITE_TOKEN: writeToken },
   })
   await withServer(next, base, async () => {
     const title = "O'Reilly ? $1"
@@ -211,19 +245,27 @@ export async function POST(request: Request) {
     assert.deepEqual(await result.json(), { words: 2, characters: 11 })
     const empty = await stats({ text: '' })
     assert.deepEqual(await empty.json(), { words: 0, characters: 0 })
-    await checkGeneratedClients(base)
+    await checkGeneratedClients(base, writeToken)
     assert.equal((await stats({ text: 42 })).status, 400)
     assert.equal((await stats({ text: 'x'.repeat(1001) })).status, 400)
     assert.equal((await stats({ text: 'x'.repeat(8192) })).status, 413)
-    const transform = input => fetch(base + '/api/bragwave/text-transform', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
+    const transform = (input, token = writeToken) => fetch(base + '/api/bragwave/text-transform', {
+      method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(input),
     })
+    assert.equal((await transform({ message: 'No access' }, 'invalid')).status, 401)
     const transformed = await transform({ message: 'Hello WORLD' })
     assert.equal(transformed.status, 200)
     assert.deepEqual(await transformed.json(), { text: 'hello world' })
     assert.equal((await transform({ message: 42 })).status, 400)
     assert.equal((await transform({ message: '' })).status, 400)
     assert.equal((await transform({ message: 'longer than eleven' })).status, 400)
+    const savedText = new DatabaseSync(databasePath, { readOnly: true })
+    try {
+      const rows = savedText.prepare('SELECT body FROM bragwave_workflow_text ORDER BY body').all()
+      assert.deepEqual(rows.map(row => row.body), ['hello', 'hello world'])
+    } finally {
+      savedText.close()
+    }
   })
   console.log('Packed CLI, consumer build and endpoint checks passed')
 } finally {
@@ -250,7 +292,7 @@ async function withServer(server, base, test) {
   }
 }
 
-async function checkGeneratedClients(base) {
+async function checkGeneratedClients(base, token) {
   const require = createRequire(join(consumer, 'package.json'))
   const { transpileModule, ModuleKind } = require('typescript')
   const target = join(consumer, '.client-test')
@@ -267,8 +309,8 @@ async function checkGeneratedClients(base) {
     globalThis.fetch = (path, options) => fetchHttp(new URL(path, base), options)
     assert.deepEqual(await textStats.analyze({ text: 'hello 🌊' }), { words: 2, characters: 7 })
     await assert.rejects(textStats.analyze({ text: 42 }))
-    assert.deepEqual(await textTransform.run({ message: 'HELLO' }), { text: 'hello' })
-    await assert.rejects(textTransform.run({ text: 'wrong field' }))
+    assert.deepEqual(await textTransform.run({ message: 'HELLO' }, { token, origin: base }), { text: 'hello' })
+    await assert.rejects(textTransform.run({ text: 'wrong field' }, { token, origin: base }))
   } finally {
     globalThis.fetch = fetchHttp
     rmSync(target, { recursive: true, force: true })

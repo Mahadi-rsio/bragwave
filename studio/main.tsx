@@ -69,13 +69,15 @@ function ChangesView() {
       <p role="status">{message || (plan ? `${plan.changes.length} files to change.` : busy ? '' : 'Preview the changes before applying them.')}</p>
       {plan?.install.length ? <p>Install <code>{plan.install.join(', ')}</code></p> : null}
       {plan?.changes.map(change => <details className="file-diff" key={change.path}>
-        <summary><span className="badge">{change.before === null ? 'Create' : 'Update'}</span> {change.path}</summary>
-        <pre>{change.before === null ? change.after : `Before\n${change.before}\nAfter\n${change.after}`}</pre>
+        <summary><span className="badge">{change.after === null ? 'Delete' : change.before === null ? 'Create' : 'Update'}</span> {change.path}</summary>
+        <pre>{change.after === null ? change.before : change.before === null ? change.after : `Before\n${change.before}\nAfter\n${change.after}`}</pre>
       </details>)}
     </Card>
     {metadata && draft && <Card className="settings-card client-card">
       <details><summary>Use in your app</summary><p>{metadata.client}</p>
-        <pre>{draft.plugins.map(plugin => metadata.plugins[plugin].usage).join('\n')}</pre>
+        <pre>{draft.plugins.map(plugin => plugin === 'text-transform' && draft.workflow.nodes.some(node => node.kind === 'save-text')
+          ? "Server only: await api.textTransform.run(input, { token, origin })"
+          : metadata.plugins[plugin].usage).join('\n')}</pre>
       </details>
     </Card>}
   </>

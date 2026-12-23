@@ -7,6 +7,7 @@ import { compile, dependenciesFor, parseBlueprint, plugins, preset, studioBluepr
 import { extensionCatalog } from './extensions.js'
 import { functions } from './workflow.js'
 import { databaseProviders } from './database.js'
+import { testDatabase } from './database-test.js'
 import { apply, discover, installPlan, plan, read, safe } from './workspace.js'
 
 const defaultBlueprint = '.bragwave/blueprint.json'
@@ -49,8 +50,8 @@ async function main() {
     const lib = app === 'app' ? 'lib/bragwave' : 'src/lib/bragwave'
     const retired = new Set([ `${app}/api/photos/upload/route.ts`, `${lib}/photo-client.ts`,
       `${lib}/photo-schema.ts`, `${lib}/server/generated/upload.ts`, `${lib}/server/generated/image.ts`,
-      '.bragwave/source-map.json' ])
-    const changes = plan(root, files, retired)
+      '.bragwave/source-map.json', `${lib}/server/database-text.ts`, '.bragwave/sql/workflow-text.sql' ])
+    const changes = plan(root, files, retired, `${lib}/schemas/`)
     const before = read(root, blueprint)
     if (before !== body) changes.unshift({ path: blueprint, before, after: body })
     const dependencies = dependenciesFor(graph)
@@ -109,7 +110,7 @@ async function main() {
       if (req.method === 'GET' && req.url === '/api/blueprint') {
         return send(200, { body: source(), graph: studioBlueprint(parseBlueprint(source())), plugins, databaseProviders, extensionCatalog, functions, project: root, client: `${app === 'app' ? 'lib' : 'src/lib'}/bragwave/client.ts` })
       }
-      if (req.method !== 'POST' || !['/api/plan', '/api/apply'].includes(req.url ?? '')) return send(404, {})
+      if (req.method !== 'POST' || !['/api/plan', '/api/apply', '/api/database/test'].includes(req.url ?? '')) return send(404, {})
       if (req.headers.origin !== `http://${host}` || req.headers['x-studio-token'] !== token) return send(403, {})
       let total = 0
       const chunks: Buffer[] = []
@@ -121,7 +122,12 @@ async function main() {
         }
         chunks.push(chunk)
       }
-      const { body, approval, base } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      const { body, approval, base, provider } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      if (req.url === '/api/database/test') {
+        if (provider !== 'sqlite' && provider !== 'neon') return send(400, { error: 'Choose a database provider first.' })
+        await testDatabase(root, provider)
+        return send(200, { connected: true })
+      }
       if (typeof body !== 'string') return send(400, { error: 'A blueprint is required.' })
       if (base !== undefined && base !== source()) return send(409, { error: 'Blueprint changed on disk. Reload Studio and review the latest version.' })
       const { changes, dependencyPlan } = preview(body)

@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS bragwave_workflow_text (
+  id TEXT PRIMARY KEY NOT NULL,
+  body TEXT NOT NULL
+);

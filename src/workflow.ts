@@ -5,7 +5,7 @@ export type FunctionDefinition = {
   label: string
   input?: Port
   output?: Port
-  resource?: 'text-input-schema'
+  resource?: 'text-input-schema' | 'database'
 }
 
 export const functions = {
@@ -13,6 +13,7 @@ export const functions = {
   validate: { label: 'Validate Text', input: { id: 'body', type: 'json' }, output: { id: 'text', type: 'text' }, resource: 'text-input-schema' },
   uppercase: { label: 'Uppercase', input: { id: 'text', type: 'text' }, output: { id: 'text', type: 'text' } },
   lowercase: { label: 'Lowercase', input: { id: 'text', type: 'text' }, output: { id: 'text', type: 'text' } },
+  'save-text': { label: 'Save Text to Database', input: { id: 'text', type: 'text' }, output: { id: 'text', type: 'text' }, resource: 'database' },
   response: { label: 'JSON response', input: { id: 'text', type: 'text' } },
 } as const satisfies Record<string, FunctionDefinition>
 
@@ -71,7 +72,7 @@ export function readWorkflow(value: unknown): Workflow {
   return { nodes, edges }
 }
 
-export function validateWorkflow(flow: Workflow, extensions: ExtensionInstance[]) {
+export function validateWorkflow(flow: Workflow, extensions: ExtensionInstance[], hasDatabase = false) {
   const nodes = new Map(flow.nodes.map(node => [node.id, node]))
   const outgoing = new Map<string, string>()
   const incoming = new Set<string>()
@@ -102,13 +103,16 @@ export function validateWorkflow(flow: Workflow, extensions: ExtensionInstance[]
   }
   const operations = chain.slice(2, -1)
   if (chain.length !== nodes.size || chain[1]?.kind !== 'validate' || chain.at(-1)?.kind !== 'response' ||
-      !operations.length || operations.some(node => node.kind !== 'uppercase' && node.kind !== 'lowercase')) {
-    throw new Error('WORKFLOW: connect Text input → Validate Text → Uppercase or Lowercase → JSON response.')
+      !operations.length || operations.some(node => node.kind !== 'uppercase' && node.kind !== 'lowercase' && node.kind !== 'save-text')) {
+    throw new Error('WORKFLOW: connect Text input → Validate Text → Uppercase, Lowercase or Save Text to Database → JSON response.')
   }
   const reference = chain[1].schema
   const extension = reference?.outputId === 'input' && extensions.find(item => item.id === reference.instanceId)
   if (!extension) throw new Error('WORKFLOW: choose a Text Schema output in Validate Text settings.')
-  return { extension, operations: operations.map(node => node.kind === 'uppercase' ? 'toUpperCase' : 'toLowerCase') }
+  const writes = operations.filter(node => node.kind === 'save-text').length
+  if (writes && !hasDatabase) throw new Error('WORKFLOW: configure Database Connector before using Save Text to Database.')
+  if (writes > 1) throw new Error('WORKFLOW: use at most one Save Text to Database node.')
+  return { extension, operations: operations.map(node => node.kind), writes: writes === 1 }
 }
 
 export function legacyWorkflow(operation?: 'uppercase' | 'lowercase'): Workflow {

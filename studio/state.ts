@@ -8,7 +8,7 @@ type Draft = Blueprint & { version: 2; extensions: ExtensionInstance[]; workflow
 type Plugin = Blueprint['plugins'][number]
 export type Provider = NonNullable<Blueprint['database']>['provider']
 export type Tab = 'workflow' | 'extensions' | 'changes' | 'database' | `schema:${string}`
-export type Change = { path: string; before: string | null; after: string }
+export type Change = { path: string; before: string | null; after: string | null }
 type Plan = { changes: Change[]; install: string[]; approval: string }
 
 type Metadata = {
@@ -39,7 +39,10 @@ type Studio = {
   showPalette: (open: boolean) => void
   edit: (apply: (draft: Draft) => void) => void
   saveSchema: (id: string, settings: TextSettings) => string
+  removeSchema: (id: string) => void
   saveDatabase: (provider: Provider) => void
+  testDatabase: (provider: Provider) => Promise<void>
+  addDatabaseStep: () => void
   addPlugin: (plugin: Plugin) => void
   startText: () => void
   preview: () => Promise<void>
@@ -79,6 +82,22 @@ export const defaultTextSettings: TextSettings = {
   inputName: textSchema.fields[0].default,
   maxLength: textSchema.fields[1].default,
   allowEmpty: textSchema.fields[2].default,
+}
+
+function createTextWorkflow(draft: Draft, step: 'uppercase' | 'save-text') {
+  const instanceId = draft.extensions[0]?.id ?? installTextSchema(draft, { ...defaultTextSettings })
+  const nodes: Node[] = [
+    { id: 'request', kind: 'request', position: { x: 0, y: 0 } },
+    { id: 'validate', kind: 'validate', position: { x: 0, y: 110 }, schema: { instanceId, outputId: 'input' } },
+    { id: step, kind: step, position: { x: 0, y: 220 } },
+    { id: 'response', kind: 'response', position: { x: 0, y: 330 } },
+  ]
+  draft.workflow = { nodes, edges: [
+    { source: 'request', sourcePort: 'body', target: 'validate', targetPort: 'body' },
+    { source: 'validate', sourcePort: 'text', target: step, targetPort: 'text' },
+    { source: step, sourcePort: 'text', target: 'response', targetPort: 'text' },
+  ] }
+  if (!draft.plugins.includes('text-transform')) draft.plugins.push('text-transform')
 }
 
 const serialize = (draft: Draft) => JSON.stringify(draft, null, 2) + '\n'
@@ -132,6 +151,52 @@ export const useStudio = create<Studio>((set, get) => ({
     })
     return saved
   },
+  removeSchema(id) {
+    const state = get()
+    if (!state.draft || state.busy === 'apply' || state.draft.workflow.nodes.some(node => node.schema?.instanceId === id)) return
+    state.edit(draft => { draft.extensions = draft.extensions.filter(schema => schema.id !== id) })
+    state.open('extensions')
+    state.close(`schema:${id}`)
+  },
+  async testDatabase(provider) {
+    await request('/api/database/test', { provider })
+  },
+  addDatabaseStep() {
+    const state = get()
+    if (!state.draft?.database || state.busy === 'apply') return
+    if (!state.draft.workflow.nodes.length) {
+      state.edit(draft => createTextWorkflow(draft, 'save-text'))
+      state.selectNode('save-text')
+      state.showPalette(false)
+      state.open('workflow')
+      return
+    }
+    const workflow = state.draft.workflow
+    const existing = workflow.nodes.find(node => node.kind === 'save-text')
+    if (existing) {
+      state.selectNode(existing.id)
+    } else if (workflow.nodes.length < 32) {
+      const id = `node-${crypto.randomUUID()}`
+      state.edit(draft => {
+        const { nodes, edges } = draft.workflow
+        const response = nodes.find(node => node.kind === 'response')
+        const preceding = edges.find(edge => edge.target === response?.id)
+        const source = nodes.find(node => node.id === preceding?.source)
+        if (response && preceding && source && preceding.sourcePort === 'text' && preceding.targetPort === 'text') {
+          nodes.push({ id, kind: 'save-text', position: { ...response.position } })
+          response.position = { x: response.position.x, y: response.position.y + 110 }
+          draft.workflow.edges = edges.filter(edge => edge !== preceding)
+          draft.workflow.edges.push({ ...preceding, target: id }, { source: id, sourcePort: 'text', target: response.id, targetPort: 'text' })
+        } else {
+          const last = nodes.at(-1)
+          nodes.push({ id, kind: 'save-text', position: { x: last?.position.x ?? 0, y: (last?.position.y ?? 0) + 110 } })
+        }
+      })
+      state.selectNode(id)
+    }
+    state.showPalette(false)
+    state.open('workflow')
+  },
   saveDatabase(provider) {
     get().edit(draft => {
       if (!draft.plugins.includes('database')) draft.plugins.push('database')
@@ -143,20 +208,7 @@ export const useStudio = create<Studio>((set, get) => ({
   },
   startText() {
     get().edit(draft => {
-      if (draft.workflow.nodes.length) return
-      const instanceId = draft.extensions[0]?.id ?? installTextSchema(draft, { ...defaultTextSettings })
-      const nodes: Node[] = [
-        { id: 'request', kind: 'request', position: { x: 0, y: 0 } },
-        { id: 'validate', kind: 'validate', position: { x: 0, y: 110 }, schema: { instanceId, outputId: 'input' } },
-        { id: 'uppercase', kind: 'uppercase', position: { x: 0, y: 220 } },
-        { id: 'response', kind: 'response', position: { x: 0, y: 330 } },
-      ]
-      draft.workflow = { nodes, edges: [
-        { source: 'request', sourcePort: 'body', target: 'validate', targetPort: 'body' },
-        { source: 'validate', sourcePort: 'text', target: 'uppercase', targetPort: 'text' },
-        { source: 'uppercase', sourcePort: 'text', target: 'response', targetPort: 'text' },
-      ] }
-      if (!draft.plugins.includes('text-transform')) draft.plugins.push('text-transform')
+      if (!draft.workflow.nodes.length) createTextWorkflow(draft, 'uppercase')
     })
   },
   async preview() {

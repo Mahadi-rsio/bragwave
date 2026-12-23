@@ -94,25 +94,37 @@ export function read(root: string, path: string) {
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const manifest = '.bragwave/generated.json'
-type Change = { path: string; before: string | null; after: string }
+type Change = { path: string; before: string | null; after: string | null }
 
-export function plan(root: string, files: Map<string, string>, retired: ReadonlySet<string>): Change[] {
+export function plan(root: string, files: Map<string, string>, retired: ReadonlySet<string>, schemaDirectory: string): Change[] {
   const hashes = JSON.parse(read(root, manifest) ?? '{}')
+  const removed: Change[] = []
   for (const path of Object.keys(hashes)) {
-    if (!files.has(path) && !retired.has(path)) throw new Error('Removing an applied plugin is not supported. Keep its selection in the blueprint.')
+    if (files.has(path) || retired.has(path)) continue
+    if (!path.startsWith(schemaDirectory) || !/^[a-z][a-z0-9-]{0,63}\.ts$/.test(path.slice(schemaDirectory.length))) {
+      throw new Error('Removing an applied plugin is not supported. Keep its selection in the blueprint.')
+    }
+    const before = read(root, path)
+    if (before === null) continue
+    if (hashes[path] !== digest(before)) throw new Error(`Conflict: ${path} has local edits. Preserve your changes before removing the schema.`)
+    removed.push({ path, before, after: null })
   }
-  const changes: Change[] = []
   const next = {
     ...Object.fromEntries(Object.entries(hashes).filter(([path]) => retired.has(path))),
     ...Object.fromEntries([...files].map(([path, body]) => [path, digest(body)])),
   }
-  for (const [path, after] of [...files, [manifest, JSON.stringify(next, null, 2) + '\n']]) {
+  const changes: Change[] = []
+  for (const [path, after] of files) {
     const before = read(root, path)
-    if (path !== manifest && before !== null && hashes[path] !== digest(before)) {
+    if (before !== null && hashes[path] !== digest(before)) {
       throw new Error(`Conflict: ${path} exists or has local edits. Preserve your file and move custom logic before regenerating.`)
     }
     if (before !== after) changes.push({ path, before, after })
   }
+  changes.push(...removed)
+  const before = read(root, manifest)
+  const after = JSON.stringify(next, null, 2) + '\n'
+  if (before !== after) changes.push({ path: manifest, before, after })
   return changes
 }
 
@@ -140,7 +152,8 @@ export function apply(root: string, changes: Change[], dependencyPlan: ReturnTyp
     install(root, dependencyPlan)
     for (const change of changes) {
       if (read(root, change.path) !== change.before) throw new Error(`Stale plan: ${change.path}`)
-      replace(root, change.path, change.after)
+      if (change.after === null) rmSync(safe(root, change.path))
+      else replace(root, change.path, change.after)
       applied.push(change)
     }
   } catch (error) {

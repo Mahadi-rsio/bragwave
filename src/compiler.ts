@@ -72,7 +72,7 @@ function transformOperation(connections: Edge[]) {
 export function validate(source: string): Blueprint {
   const graph = parseBlueprint(source)
   if (graph.version === 2) {
-    if (graph.plugins.includes('text-transform')) validateWorkflow(graph.workflow!, graph.extensions!)
+    if (graph.plugins.includes('text-transform')) validateWorkflow(graph.workflow!, graph.extensions!, Boolean(graph.database))
     else if (graph.workflow!.nodes.length || graph.workflow!.edges.length) throw new Error('WORKFLOW: enable Text Transform for these function nodes.')
   } else if (graph.plugins.includes('text-transform')) {
     transformOperation(graph.connections ?? [])
@@ -119,24 +119,50 @@ export function compile(graph: Blueprint, app: string) {
   ])
   const transformDirectory = posix.join(app, plugins['text-transform'].route)
   const transform = new Map<string, string>()
+  const saveTextFiles = new Map<string, string>()
   if (graph.plugins.includes('text-transform')) {
-    const compiled = graph.version === 2 ? validateWorkflow(graph.workflow!, graph.extensions!) : null
-    const operations = compiled?.operations ?? [
-      transformOperation(graph.connections ?? []) === 'uppercase' ? 'toUpperCase' : 'toLowerCase',
-    ]
+    const compiled = graph.version === 2 ? validateWorkflow(graph.workflow!, graph.extensions!, Boolean(graph.database)) : null
+    const operations = compiled?.operations ?? [transformOperation(graph.connections ?? [])]
     const field = compiled?.extension.settings.inputName ?? 'text'
+    const caseMethod = (operation: string) => operation === 'uppercase' ? 'toUpperCase' : 'toLowerCase'
+    const input = `parsed.data[${JSON.stringify(field)}]`
+    let imports = ''
+    let auth = ''
+    let transformCode = `  const result: TextTransform = { text: ${input}${operations.map(method => `.${caseMethod(method)}()`).join('')} }`
+    if (compiled?.writes) {
+      const operationsCode = operations.map(operation => operation === 'save-text'
+        ? '    await saveWorkflowText(text)' : `    text = text.${caseMethod(operation)}()`).join('\n')
+      const resource = posix.relative(transformDirectory, `${lib}/server/database-text`)
+      imports = `import { canWriteText, saveWorkflowText } from '${resource}'\n`
+      auth = "  if (!canWriteText(request)) return Response.json({ error: 'Unauthorized.' }, { status: 401 })\n"
+      transformCode = [
+        `  ${operations.some(operation => operation !== 'save-text') ? 'let' : 'const'} text = ${input}`,
+        '  try {', operationsCode, '  } catch {',
+        "    return Response.json({ error: 'Could not save text to the database.' }, { status: 503 })",
+        '  }', '  const result: TextTransform = { text }',
+      ].join('\n')
+      saveTextFiles.set(`${lib}/server/database-text.ts`, template('database-text'))
+      saveTextFiles.set('.bragwave/sql/workflow-text.sql', template('database-text-sql'))
+    }
     const route = template('text-transform-route')
       .replace('__CONTRACT__', posix.relative(transformDirectory, `${lib}/text-transform-schema`))
       .replace('__BODY__', posix.relative(transformDirectory, `${lib}/server/generated/read-json`))
-      .replace('__FIELD__', JSON.stringify(field))
-      .replace('__OPERATIONS__', operations.map(method => `.${method}()`).join(''))
+      .replace('__IMPORTS__\n', imports)
+      .replace('__AUTH__\n', auth)
+      .replace('__TRANSFORM__', transformCode)
     transform.set(`${transformDirectory}/route.ts`, route)
     const schema = template('text-transform-schema')
     transform.set(`${lib}/text-transform-schema.ts`, compiled
       ? schema.replace('export const textTransformInputSchema = z.object({ text: z.string().max(1000) }).strict()',
         `export { inputSchema as textTransformInputSchema } from './schemas/${compiled.extension.id}'\nimport { inputSchema as textTransformInputSchema } from './schemas/${compiled.extension.id}'`)
       : schema)
-    transform.set(`${lib}/text-transform-client.ts`, template('text-transform-client'))
+    let client = template('text-transform-client')
+    if (compiled?.writes) {
+      client = client.replace('input: TextTransformInput)', 'input: TextTransformInput, options: { token: string; origin?: string })')
+        .replace("fetch('/api/bragwave/text-transform',", "fetch(options.origin ? new URL('/api/bragwave/text-transform', options.origin) : '/api/bragwave/text-transform',")
+        .replace("'Content-Type': 'application/json'", "'Content-Type': 'application/json', Authorization: 'Bearer ' + options.token")
+    }
+    transform.set(`${lib}/text-transform-client.ts`, client)
   }
   const server = `${lib}/server`
   const database = new Map<string, string>()
@@ -160,6 +186,7 @@ export function compile(graph: Blueprint, app: string) {
   const publicPlugins = graph.plugins.filter((plugin): plugin is keyof typeof imports => Object.hasOwn(imports, plugin))
   const namespaces = { 'health-check': 'health', 'text-stats': 'textStats', 'text-transform': 'textTransform' }
   const files = new Map(graph.plugins.flatMap(plugin => [...emitters[plugin]]))
+  for (const [path, body] of saveTextFiles) files.set(path, body)
   for (const extension of graph.extensions ?? []) {
     files.set(`${lib}/schemas/${extension.id}.ts`, renderTextSchema(extension.settings))
   }

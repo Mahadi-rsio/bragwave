@@ -74,7 +74,7 @@ function ExtensionField({ field, value, disabled, onChange, controlId }: {
 }
 
 export function SchemaView({ tab }: { tab: Extract<Tab, `schema:${string}`> }) {
-  const { draft, busy, saveSchema } = useStudio()
+  const { draft, busy, saveSchema, removeSchema, open, selectNode, showPalette } = useStudio()
   const id = tab.slice('schema:'.length)
   const instance = draft?.extensions.find(item => item.id === id)
   const [settings, setSettings] = useState<Record<string, string | boolean | number>>(
@@ -82,6 +82,8 @@ export function SchemaView({ tab }: { tab: Extract<Tab, `schema:${string}`> }) {
   )
   const [result, setResult] = useState('')
   const [code, setCode] = useState('')
+  const usedBy = draft?.workflow.nodes.find(node => node.schema?.instanceId === id)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const canSave = Boolean(instance || (draft && draft.extensions.length < 32)) && busy !== 'apply'
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -109,15 +111,27 @@ export function SchemaView({ tab }: { tab: Extract<Tab, `schema:${string}`> }) {
         </div>
         {result && <p role="status">{result}</p>}
         {code && <pre>{code}</pre>}
+        {instance && <div className="schema-actions">
+          {usedBy ? <><p>Validate Text uses this schema. Choose a different schema to delete it.</p>
+            <Button type="button" variant="outline" onClick={() => {
+              selectNode(usedBy.id); showPalette(false); open('workflow')
+            }}>Open Validate Text</Button></> : confirmDelete ? <div className="button-row">
+              <Button type="button" variant="destructive" disabled={busy === 'apply'} onClick={() => removeSchema(id)}>Confirm delete</Button>
+              <Button type="button" variant="outline" onClick={() => setConfirmDelete(false)}>Cancel</Button>
+            </div> : <Button type="button" variant="outline" disabled={busy === 'apply'} onClick={() => setConfirmDelete(true)}>Delete schema</Button>}
+        </div>}
       </form>
     </Card>
   </>
 }
 
 export function DatabaseView() {
-  const { draft, metadata, busy, saveDatabase } = useStudio()
+  const { draft, metadata, busy, saveDatabase, testDatabase, addDatabaseStep, open } = useStudio()
   const [provider, setProvider] = useState<Provider>(draft?.database?.provider ?? 'sqlite')
   const [saved, setSaved] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [connection, setConnection] = useState('')
+  const configured = draft?.database?.provider === provider
   if (!metadata) return null
   return <>
     <header className="page-heading"><div><h1>Database Connector</h1><p>Configure the database your server-side functions use.</p></div></header>
@@ -127,17 +141,37 @@ export function DatabaseView() {
         <ExtensionField controlId="database-provider" field={{
           id: 'provider', label: 'Provider', type: 'select', default: 'sqlite',
           options: Object.entries(metadata.databaseProviders).map(([value, item]) => ({ value, label: item.title })),
-        }} value={provider} disabled={busy === 'apply'} onChange={value => {
+        }} value={provider} disabled={busy === 'apply' || testing} onChange={value => {
           setProvider(value === 'neon' ? 'neon' : 'sqlite')
           setSaved(false)
+          setConnection('')
         }} />
         <div className="environment-hint">
           <strong>Server environment</strong>
           <p>Set <code>{metadata.databaseProviders[provider].environment}</code> in your Next.js server environment.</p>
         </div>
-        <Button type="submit" disabled={busy === 'apply'}>Save configuration</Button>
+        <div className="button-row">
+          <Button type="submit" disabled={busy === 'apply'}>Save configuration</Button>
+          <Button type="button" variant="outline" disabled={testing || busy === 'apply'} onClick={async () => {
+            setTesting(true)
+            setConnection('')
+            try { await testDatabase(provider); setConnection('Connection verified.') }
+            catch (error) { setConnection(error instanceof Error ? error.message : 'Connection test failed.') }
+            finally { setTesting(false) }
+          }}>{testing ? 'Testing…' : 'Test connection'}</Button>
+        </div>
+        {connection && <p role="status">{connection}</p>}
         {saved && <p role="status">Saved to the workflow draft. Review changes to generate the connector.</p>}
       </form>
     </Card>
+    {configured && <Card className="settings-card configured">
+      <h2>Use in Workflow</h2>
+      <p>Save Text uses the schema on your Validate Text node. New workflows start with a Text Schema already connected.</p>
+      <div className="button-row">
+        <Button disabled={busy === 'apply' || (draft.workflow.nodes.length >= 32 && !draft.workflow.nodes.some(node => node.kind === 'save-text'))}
+          onClick={addDatabaseStep}>{draft.workflow.nodes.some(node => node.kind === 'save-text') ? 'Open database step' : 'Add database step'}</Button>
+        <Button variant="outline" onClick={() => open('changes')}>See changes</Button>
+      </div>
+    </Card>}
   </>
 }

@@ -78,3 +78,26 @@ const [record] = await query`SELECT id, title FROM bragwave_notes WHERE id = ${n
 ```
 
 A built-in plugin declares `requires: 'database'` and imports that same module. The compiler checks the resource requirement before generation. SQL must work with the selected provider. The connector shares access and parameter binding across drivers. Schema design, migrations, authentication, and permission checks belong to the consuming app.
+
+### Save validated text to the database
+
+1. Set `BRAGWAVE_SQLITE_PATH` or `DATABASE_URL` in the Next.js server environment. **Test connection** runs a read-only query using these settings. For SQLite the configured file must already exist. For Neon, apply its connector once to install the driver before testing.
+2. Save the Database Connector configuration and click **Add database step**. An empty canvas gets a Text Transform workflow with a schema. An existing connected workflow gets **Save Text to Database** immediately before **JSON response**. The node stores the text that reaches it after **Validate Text**.
+3. Review and apply the generated files. Run `.bragwave/sql/workflow-text.sql` once against the configured database to create the table. For local SQLite with settings in `.env.local`, this command also works.
+
+   ```sh
+   node --env-file=.env.local --input-type=module -e 'import { DatabaseSync } from "node:sqlite"; import { readFileSync } from "node:fs"; const db = new DatabaseSync(process.env.BRAGWAVE_SQLITE_PATH); db.exec(readFileSync(".bragwave/sql/workflow-text.sql", "utf8")); db.close()'
+   ```
+
+4. Set `BRAGWAVE_DATABASE_WRITE_TOKEN` on the server and restart Next.js. Send the same token as a bearer token from a trusted caller. Keep it out of browser code.
+
+   ```sh
+   curl -i http://127.0.0.1:3000/api/bragwave/text-transform \\
+     -H "Authorization: Bearer ${BRAGWAVE_DATABASE_WRITE_TOKEN}" \\
+     -H 'Content-Type: application/json' \\
+     -d '{"text":"Hello world"}'
+   ```
+
+The typed client for a database-writing workflow accepts a second argument with `token` and an optional `origin` for server-side calls. Text Transform workflows without a database step keep their existing client signature.
+
+To remove a Text Schema, open its extension tab and select **Delete schema → Confirm delete**. If Validate Text still uses it, change the node’s binding first. Review changes before applying the removal. Studio only removes unmodified files it previously generated.

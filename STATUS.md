@@ -75,3 +75,10 @@ Next acceptance test — install a real local Better Auth session and PostgreSQL
 - `TMPDIR=/workspace/scratch pnpm test` passed for the packed CLI, the two database adapter builds, and the generated Next.js endpoints. The TypeScript and asset build also passed after the final tab and field-renderer adjustments.
 - No remote writes or live database operations. Next UI acceptance test is review and apply from a real phone using an existing workspace.
 - Headless Chromium at desktop and phone widths verified the extension catalog, opening independent tabs, settings retained across tabs, saving the database and schema draft, node selection without hiding the canvas, preview, and draft reload. `pnpm install --frozen-lockfile` passed.
+
+## Database workflow and schema removal
+
+- Baseline `a59cba8`. Database Connector exposes a read-only connection check and an Add database step shortcut. Save Text to Database consumes validated text, emits reviewable SQL, and shares the SQLite or Neon connector. The generated write route requires a server-configured bearer token.
+- The Extensions editor can remove an unused schema. The code plan removes only unmodified schema files recorded by Studio. Bound schemas and locally edited generated files are protected.
+- `TMPDIR=/workspace/scratch pnpm test` passed. The packed fixture checked a real SQLite connection, generated the Neon build, applied deletion with an edit-conflict check, and proved authorized validated text persisted in SQLite. Invalid input and unauthorized requests produced no rows.
+- `pnpm build` passed after the final UI adjustments. Live Neon remains unverified. Studio did not run external migrations or push changes.

@@ -124,3 +124,6 @@ pre { margin-top: 10px; padding: 12px; overflow: auto; max-height: 400px; border
   .extension-grid { grid-template-columns: 1fr; }
   .extension-open { min-height: 84px; }
 }
+
+.schema-actions { display: grid; gap: 8px; justify-items: start; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--color-border); }
+.configured .button-row { margin-top: 12px; }

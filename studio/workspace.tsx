@@ -68,6 +68,10 @@ function Inspector() {
       </select>
       {draft.extensions.length === 0 && <Button variant="outline" onClick={() => open('schema:new')}>Configure a text schema</Button>}
     </div>}
+    {selected.kind === 'save-text' && <div className="field">
+      <p>Uses the configured database. Apply the generated SQL and set BRAGWAVE_DATABASE_WRITE_TOKEN on the server before calling this route.</p>
+      <Button variant="outline" onClick={() => open('database')}>Open Database Connector</Button>
+    </div>}
     {(selected.kind === 'uppercase' || selected.kind === 'lowercase') && <div className="field">
       <Label htmlFor="transform-operation">Text case</Label>
       <select id="transform-operation" value={selected.kind} disabled={disabled} onChange={event => {
@@ -94,7 +98,7 @@ function Inspector() {
 }
 
 function Palette() {
-  const { draft, metadata, busy, edit, addPlugin, open, selectNode, showPalette } = useStudio()
+  const { draft, metadata, busy, edit, addPlugin, addDatabaseStep, open, selectNode, showPalette } = useStudio()
   if (!draft || !metadata) return null
   return <Card className="palette">
     <div className="section-heading">
@@ -102,6 +106,8 @@ function Palette() {
       <Button className="mobile-back" size="sm" variant="ghost" onClick={() => showPalette(false)}><ChevronLeft /> Canvas</Button>
     </div>
     <div className="function-list">{(Object.keys(functions) as Node['kind'][]).map(kind => (
+      kind === 'save-text' ? <Button variant="outline" key={kind} disabled={busy === 'apply' || draft.workflow.nodes.length >= 32}
+        onClick={() => draft.database ? addDatabaseStep() : open('database')}><Plus /> {functions[kind].label}</Button> :
       <Button variant="outline" key={kind} disabled={busy === 'apply' || draft.workflow.nodes.length >= 32} onClick={() => {
         const id = `node-${crypto.randomUUID()}`
         edit(value => {
