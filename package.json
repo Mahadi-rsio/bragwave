@@ -1,0 +1,28 @@
+{
+  "name": "@bragwave/studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "bragwave": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "fixtures",
+    "templates",
+    "studio"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "build": "tsc",
+    "prepack": "npm run build",
+    "test": "npm run build && node tests/packed.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.15",
+    "typescript": "5.9.3"
+  }
+}

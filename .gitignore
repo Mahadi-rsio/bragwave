@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.next/
+.photovault-data/
+*.tgz
+*.tsbuildinfo
+examples/photovault/.bragwave/
+examples/photovault/app/api/photos/upload/
+examples/photovault/lib/bragwave/client.ts
+examples/photovault/lib/bragwave/server/generated/
+next-env.d.ts

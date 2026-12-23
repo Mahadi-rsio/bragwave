@@ -1,0 +1,29 @@
+:root { color-scheme: dark; font: 15px system-ui, sans-serif; background: #111319; color: #eef1f7; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+header { display: flex; justify-content: space-between; padding: 18px max(24px, calc((100% - 1050px) / 2)); border-bottom: 1px solid #333a48; white-space: nowrap; }
+header span, p, label, li code { color: #abb7cd; }
+main { max-width: 1100px; margin: auto; padding: 36px 24px; }
+h1 { font-size: clamp(28px, 5vw, 45px); margin: 0 0 16px; letter-spacing: -.045em; }
+h2 { font-size: 16px; margin: 0 0 16px; }
+.endpoint { font: 13px monospace; color: #c1ccde; }
+.endpoint b { color: #a2eac8; margin-right: 5px; }
+.workspace { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; margin: 28px 0 16px; }
+aside { display: grid; align-content: start; gap: 16px; }
+section:not(.intro) { background: #1b202a; border: 1px solid #343d4d; border-radius: 12px; padding: 20px; min-width: 0; }
+.workflow { background-image: radial-gradient(#384457 1px, transparent 1px) !important; background-size: 19px 19px !important; }
+ol { list-style: none; margin: 0; padding: 0; max-width: 360px; }
+li { position: relative; display: grid; gap: 6px; border: 1px solid #526378; border-left: 3px solid #a2eac8; border-radius: 8px; background: #242c3a; padding: 12px 15px; }
+li + li { margin-top: 14px; }
+li + li::before { position: absolute; content: ''; background: #a2eac8; height: 14px; width: 1px; top: -15px; left: 24px; }
+input { display: block; margin-top: 8px; width: 100%; font: inherit; color: inherit; border: 1px solid #526378; background: #121821; border-radius: 6px; padding: 8px; }
+code, p { overflow-wrap: anywhere; }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.actions h2 { flex: 1; margin: 0; }
+button { font: inherit; font-weight: 650; color: #15251c; background: #a2eac8; border: 1px solid #a2eac8; border-radius: 6px; padding: 7px 12px; cursor: pointer; }
+button#preview { color: #d8e4f8; background: transparent; border-color: #526378; }
+button:disabled { opacity: .45; cursor: default; }
+details { margin-top: 10px; }
+summary { cursor: pointer; overflow-wrap: anywhere; }
+pre { overflow: auto; max-height: 420px; background: #121821; padding: 12px; }
+@media (max-width: 680px) { .workspace { grid-template-columns: 1fr; } }
