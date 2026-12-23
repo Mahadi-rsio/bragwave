@@ -180,6 +180,59 @@ try {
     assert.equal((await post('apply', { body: withoutUnused, base: withStorage, approval: removePreview.approval })).status, 200)
     assert.throws(() => readFileSync(join(consumer, schemaPath)), { code: 'ENOENT' })
 
+    const workspace = await (await fetch(base + '/api/function-project')).json()
+    assert.equal(workspace.body, null)
+    const functionProject = workspace.graph
+    functionProject.path = '.bragwave/functions-test.sqlite'
+    functionProject.table = { name: 'items', columns: [
+      { name: 'name', type: 'TEXT', required: true }, { name: 'score', type: 'REAL', required: true },
+      { name: 'active', type: 'BOOLEAN', required: true },
+    ] }
+    const insertion = {
+      id: 'save-item',
+      nodes: [
+        { id: 'data', kind: 'data', position: { x: 0, y: 0 }, fields: [
+          { name: 'name', value: "O'Reilly" }, { name: 'score', value: 4.5 }, { name: 'active', value: true },
+        ] },
+        { id: 'insert', kind: 'query', position: { x: 0, y: 110 },
+          sql: 'INSERT INTO items (name, score, active) VALUES ($name, $score, $active) RETURNING name, score, active' },
+      ],
+      links: [{ source: 'sqlite', target: 'insert', input: 'database' }, { source: 'data', target: 'insert', input: 'data' }],
+    }
+    functionProject.functions = [insertion, { id: 'read-items',
+      nodes: [{ id: 'select', kind: 'query', position: { x: 0, y: 110 }, sql: 'SELECT name, score, active FROM items' }],
+      links: [{ source: 'sqlite', target: 'select', input: 'database' }],
+    }]
+    const functionsBody = JSON.stringify(functionProject)
+    const missingDb = structuredClone(functionProject)
+    missingDb.functions[0].links.shift()
+    const blocked = await post('function-project/test', { body: JSON.stringify(missingDb), id: 'save-item' })
+    assert.match((await blocked.json()).error, /connect the SQLite/)
+    assert.equal((await post('function-project/table', { body: functionsBody })).status, 200)
+    const rehearsal = await (await post('function-project/test', { body: functionsBody, id: 'save-item' })).json()
+    assert.deepEqual(rehearsal.traces.map(step => step.id), ['sqlite', 'data', 'insert'])
+    assert.deepEqual(rehearsal.traces.at(-1).rows, [{ name: "O'Reilly", score: 4.5, active: 1 }])
+    const checkDb = new DatabaseSync(join(consumer, functionProject.path), { readOnly: true })
+    assert.equal(checkDb.prepare('SELECT count(*) AS count FROM items').get().count, 0)
+    checkDb.close()
+    const malformed = structuredClone(functionProject)
+    malformed.functions[0].nodes[1].sql += '; DELETE FROM items'
+    const multiple = await (await post('function-project/test', { body: JSON.stringify(malformed), id: 'save-item' })).json()
+    assert.match(multiple.traces.at(-1).error, /one SQL statement/)
+    const writePlan = await (await post('function-project/plan', { body: functionsBody, base: null, id: 'save-item' })).json()
+    assert.ok(writePlan.changes.some(change => change.path === 'lib/bragwave/functions/save-item.ts'))
+    assert.equal((await post('function-project/apply', { body: functionsBody, base: null, id: 'save-item', approval: writePlan.approval })).status, 200)
+    const readPlan = await (await post('function-project/plan', { body: functionsBody, base: functionsBody, id: 'read-items' })).json()
+    assert.equal((await post('function-project/apply', { body: functionsBody, base: functionsBody, id: 'read-items', approval: readPlan.approval })).status, 200)
+    assert.equal(readFileSync(file, 'utf8'), withoutUnused)
+    for (const id of ['save-item', 'read-items']) {
+      const module = readFileSync(join(consumer, `lib/bragwave/functions/${id}.ts`), 'utf8')
+      assert.match(module, /export function run/)
+      assert.doesNotMatch(module, /functions-test\.sqlite/)
+    }
+    assert.match(readFileSync(join(consumer, 'lib/bragwave/functions/_sqlite.ts'), 'utf8'), /functions-test\.sqlite/)
+
+
 
   })
 
@@ -193,6 +246,16 @@ export async function POST(request: Request) {
   const ready = await checkDatabase()
   const note = await createNote(await request.json())
   return Response.json({ ready, note, found: await findNote(note.id) })
+}
+`)
+  const generatedRoute = join(consumer, 'app/api/function-fixture')
+  mkdirSync(generatedRoute)
+  writeFileSync(join(generatedRoute, 'route.ts'), `
+import { run as save } from '../../../lib/bragwave/functions/save-item'
+import { run as read } from '../../../lib/bragwave/functions/read-items'
+export function POST() {
+  save()
+  return Response.json(read())
 }
 `)
   const sqliteBlueprint = readFileSync(file, 'utf8')
@@ -219,6 +282,9 @@ export async function POST(request: Request) {
     cwd: consumer, stdio: 'inherit', env: { ...process.env, BRAGWAVE_SQLITE_PATH: databasePath, BRAGWAVE_DATABASE_WRITE_TOKEN: writeToken },
   })
   await withServer(next, base, async () => {
+    const functionResponse = await fetch(base + '/api/function-fixture', { method: 'POST' })
+    assert.equal(functionResponse.status, 200)
+    assert.deepEqual((await functionResponse.json())[0].rows, [{ name: "O'Reilly", score: 4.5, active: 1 }])
     const title = "O'Reilly ? $1"
     const saved = await fetch(base + '/api/database-test', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title }),

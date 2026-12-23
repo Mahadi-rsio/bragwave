@@ -96,8 +96,8 @@ const digest = (value: string) => createHash('sha256').update(value).digest('hex
 const manifest = '.bragwave/generated.json'
 type Change = { path: string; before: string | null; after: string | null }
 
-export function plan(root: string, files: Map<string, string>, retired: ReadonlySet<string>, schemaDirectory: string): Change[] {
-  const hashes = JSON.parse(read(root, manifest) ?? '{}')
+export function plan(root: string, files: Map<string, string>, retired: ReadonlySet<string>, schemaDirectory: string, manifestPath = manifest): Change[] {
+  const hashes = JSON.parse(read(root, manifestPath) ?? '{}')
   const removed: Change[] = []
   for (const path of Object.keys(hashes)) {
     if (files.has(path) || retired.has(path)) continue
@@ -122,9 +122,9 @@ export function plan(root: string, files: Map<string, string>, retired: Readonly
     if (before !== after) changes.push({ path, before, after })
   }
   changes.push(...removed)
-  const before = read(root, manifest)
+  const before = read(root, manifestPath)
   const after = JSON.stringify(next, null, 2) + '\n'
-  if (before !== after) changes.push({ path: manifest, before, after })
+  if (before !== after) changes.push({ path: manifestPath, before, after })
   return changes
 }
 

@@ -1,115 +1,133 @@
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Braces, Database, FileDiff, LayoutGrid, Workflow, X } from 'lucide-react'
-import { DatabaseView, ExtensionsView, SchemaView } from './extension-views'
+import { Database, Plus, Table2, Trash2, Workflow, X } from 'lucide-react'
+import { tableSql, type Column } from '../src/function-project'
 import { WorkflowView } from './workspace'
-import { useStudio, type Tab } from './state'
+import { useStudio } from './state'
 import { Button } from './ui/button'
 import { Card } from './ui/card'
+import { Input } from './ui/input'
+import { Label } from './ui/label'
+import { Switch } from './ui/switch'
 
-const destinations = [
-  { id: 'workflow', title: 'Workflow', Icon: Workflow },
-  { id: 'extensions', title: 'Extensions', Icon: LayoutGrid },
-  { id: 'changes', title: 'Changes', Icon: FileDiff },
+const navigation = [
+  { id: 'functions', label: 'Functions', Icon: Workflow },
+  { id: 'globals', label: 'Globals', Icon: Database },
+  { id: 'db-table', label: 'DB Table', Icon: Table2 },
 ] as const
 
-function tabInfo(id: Tab) {
-  const entry = destinations.find(item => item.id === id)
-  if (entry) return entry
-  if (id === 'database') return { id, title: 'Database Connector', Icon: Database }
-  return { id, title: id === 'schema:new' ? 'Text Schema' : id.slice(7), Icon: Braces }
-}
-
-const domId = (prefix: string, id: Tab) => `${prefix}-${id.replace(':', '--')}`
-
-function EditorTabs() {
-  const { active, tabs, open, close } = useStudio()
-  const list = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    window.scrollTo({ top: 0 })
-    const tab = list.current?.querySelector('[aria-selected=true]')
-    tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [active])
-  function navigate(event: KeyboardEvent<HTMLDivElement>) {
-    const current = tabs.indexOf(active)
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
-      : event.key === 'ArrowLeft' ? (current + tabs.length - 1) % tabs.length
-      : event.key === 'ArrowRight' ? (current + 1) % tabs.length : -1
-    if (next < 0) return
-    event.preventDefault()
-    open(tabs[next])
-    document.getElementById(domId('tab', tabs[next]))?.focus()
-  }
-  return <div ref={list} className="editor-tabs" role="tablist" aria-label="Open editors" onKeyDown={navigate}>
-    {tabs.map(id => {
-      const { title, Icon } = tabInfo(id)
-      return <div key={id} className="editor-tab" data-active={active === id}>
-        <Button id={domId('tab', id)} variant="ghost" role="tab" aria-selected={active === id}
-          aria-controls={domId('panel', id)} tabIndex={active === id ? 0 : -1} onClick={() => open(id)}>
-          <Icon /> <span>{title}</span>
-        </Button>
-        {id !== 'workflow' && <Button variant="ghost" size="icon" aria-label={`Close ${title}`} onClick={() => close(id)}><X /></Button>}
-      </div>
-    })}
-  </div>
-}
-
-function ChangesView() {
-  const { metadata, draft, plan, busy, message, preview, apply } = useStudio()
+function Functions() {
+  const { project, create, open, status } = useStudio()
+  const [name, setName] = useState('')
   return <>
-    <header className="page-heading"><div><h1>Changes</h1><p>Review what Studio will write to the project.</p></div></header>
+    <header className="page-heading"><div><h1>Functions</h1><p>Build a node graph and generate a server-side TypeScript function.</p></div></header>
     <Card className="settings-card">
-      <div className="section-heading">
-        <h2>Generated files</h2>
-        <div className="button-row">
-          <Button variant="outline" disabled={Boolean(busy)} onClick={() => void preview()}>{busy === 'preview' ? 'Checking…' : 'Preview changes'}</Button>
-          <Button disabled={Boolean(busy) || !plan || (!plan.changes.length && !plan.install.length)} onClick={() => void apply()}>{busy === 'apply' ? 'Applying…' : 'Apply'}</Button>
+      <form onSubmit={event => { event.preventDefault(); if (create(name)) setName('') }}>
+        <div className="field"><Label htmlFor="function-name">Function name</Label>
+          <Input id="function-name" placeholder="list-items" value={name} onChange={event => setName(event.target.value)} required />
         </div>
-      </div>
-      <p role="status">{message || (plan ? `${plan.changes.length} files to change.` : busy ? '' : 'Preview the changes before applying them.')}</p>
-      {plan?.install.length ? <p>Install <code>{plan.install.join(', ')}</code></p> : null}
-      {plan?.changes.map(change => <details className="file-diff" key={change.path}>
-        <summary><span className="badge">{change.after === null ? 'Delete' : change.before === null ? 'Create' : 'Update'}</span> {change.path}</summary>
-        <pre>{change.after === null ? change.before : change.before === null ? change.after : `Before\n${change.before}\nAfter\n${change.after}`}</pre>
-      </details>)}
+        <Button type="submit"><Plus /> Create function</Button>
+      </form>
+      {status && <p role="status">{status}</p>}
+      {project?.functions.map(graph => <Button className="instance-link" key={graph.id} variant="ghost"
+        onClick={() => open(`function:${graph.id}`)}>{graph.id}<Workflow /></Button>)}
     </Card>
-    {metadata && draft && <Card className="settings-card client-card">
-      <details><summary>Use in your app</summary><p>{metadata.client}</p>
-        <pre>{draft.plugins.map(plugin => plugin === 'text-transform' && draft.workflow.nodes.some(node => node.kind === 'save-text')
-          ? "Server only: await api.textTransform.run(input, { token, origin })"
-          : metadata.plugins[plugin].usage).join('\n')}</pre>
-      </details>
-    </Card>}
+  </>
+}
+
+function Globals() {
+  const { project, edit, run, busy, status, open } = useStudio()
+  if (!project) return null
+  return <>
+    <header className="page-heading"><div><h1>Global nodes</h1><p>Every function uses the same SQLite resource.</p></div></header>
+    <Card className="settings-card">
+      <h2>SQLite Database</h2>
+      <form onSubmit={event => { event.preventDefault(); void run('save') }}>
+        <div className="field"><Label htmlFor="sqlite-path">Database file</Label>
+          <Input id="sqlite-path" value={project.path} onChange={event => edit(value => { value.path = event.target.value })} required disabled={busy} />
+          <p>Use a path relative to the Next.js project.</p>
+        </div>
+        <div className="button-row"><Button type="submit" disabled={busy}>Save configuration</Button>
+          <Button variant="outline" type="button" onClick={() => open('db-table')}>Open DB Table</Button></div>
+      </form>
+      {status && <p role="status">{status}</p>}
+    </Card>
+  </>
+}
+
+function Tables() {
+  const { project, edit, run, busy, status } = useStudio()
+  const [preview, setPreview] = useState('')
+  const [problem, setProblem] = useState('')
+  if (!project) return null
+  const update = (index: number, change: Partial<Column>) => edit(value => {
+    Object.assign(value.table.columns[index], change)
+  })
+  function showPreview() {
+    if (!project) return
+    try { setPreview(tableSql(project.table)); setProblem('') }
+    catch (error) { setPreview(''); setProblem(error instanceof Error ? error.message : 'Check the table settings.') }
+  }
+  let validPreview = false
+  try { validPreview = Boolean(preview && tableSql(project.table) === preview) } catch {}
+  return <>
+    <header className="page-heading"><div><h1>DB Table</h1><p>Define a table in the shared SQLite database.</p></div></header>
+    <Card className="settings-card">
+      <fieldset className="field" disabled={busy}>
+        <Label htmlFor="table-name">Table name</Label>
+        <Input id="table-name" value={project.table.name} onChange={event => edit(value => { value.table.name = event.target.value })} />
+        <h2>Columns</h2>
+        {project.table.columns.map((column, index) => <div className="record-row" key={index}>
+          <Input aria-label={`Column ${index + 1} name`} value={column.name} onChange={event => update(index, { name: event.target.value })} />
+          <select aria-label={`Column ${index + 1} type`} value={column.type} onChange={event => update(index, { type: event.target.value as Column['type'] })}>
+            {(['TEXT', 'INTEGER', 'REAL', 'BOOLEAN'] as const).map(type => <option key={type}>{type}</option>)}
+          </select>
+          <label className="required-toggle"><Switch checked={column.required} onCheckedChange={required => update(index, { required })} /> Required</label>
+          <Button variant="ghost" size="icon" aria-label={`Remove column ${index + 1}`} onClick={() => edit(value => { value.table.columns.splice(index, 1) })}><Trash2 /></Button>
+        </div>)}
+        <div className="button-row">
+          <Button variant="outline" disabled={project.table.columns.length >= 32} onClick={() => edit(value => {
+            let name = 'column'
+            for (let index = 2; value.table.columns.some(column => column.name.toLowerCase() === name); index++) name = `column${index}`
+            value.table.columns.push({ name, type: 'TEXT', required: true })
+          })}><Plus /> Add column</Button>
+          <Button variant="outline" onClick={showPreview}>Preview SQL</Button>
+          <Button disabled={!validPreview} onClick={() => void run('table')}>Create table</Button>
+          <Button variant="ghost" onClick={() => void run('save')}>Save settings</Button>
+        </div>
+      </fieldset>
+      {(problem || status) && <p role="status">{problem || status}</p>}
+      {preview && <pre>{preview}</pre>}
+    </Card>
   </>
 }
 
 function Dashboard() {
-  const { metadata, active, tabs, open, init, loading, message } = useStudio()
+  const { project, root, tabs, current, open, close, init, status } = useStudio()
   useEffect(() => { void init() }, [init])
-  const current = active === 'workflow' || active === 'changes' ? active : 'extensions'
-  const project = metadata?.project.split(/[\\/]/).filter(Boolean).at(-1)
-  const pages: Record<string, ReactNode> = {
-    workflow: <WorkflowView active={active === 'workflow'} />, extensions: <ExtensionsView />,
-    changes: <ChangesView />, database: <DatabaseView />,
-  }
   return <div className="dashboard">
-    <aside className="activity">
-      <div className="brand"><span className="brand-icon" aria-hidden="true"><Workflow size={19} /></span><span>Bragwave <small>Studio</small></span></div>
-      <nav className="activity-nav" aria-label="Studio navigation">{destinations.map(({ id, title, Icon }) => (
-        <Button key={id} variant="ghost" aria-current={current === id ? 'page' : undefined} onClick={() => open(id)}>
-          <Icon /> {title}
-        </Button>
+    <aside className="activity"><div className="brand"><span className="brand-icon"><Workflow size={19} /></span><span>Bragwave <small>Studio</small></span></div>
+      <nav className="activity-nav" aria-label="Studio navigation">{navigation.map(({ id, label, Icon }) => (
+        <Button key={id} variant="ghost" aria-current={current === id || id === 'functions' && current.startsWith('function:') ? 'page' : undefined}
+          onClick={() => open(id)}><Icon /> {label}</Button>
       ))}</nav>
     </aside>
     <main className="editor">
       <div className="editor-toolbar">
-        <header className="project-bar"><span>Workspace</span><strong title={metadata?.project}>{project ?? 'Bragwave Studio'}</strong></header>
-        <EditorTabs />
+        <header className="project-bar"><span>Workspace</span><strong title={root}>{root.split(/[\\/]/).filter(Boolean).at(-1) ?? 'Bragwave Studio'}</strong></header>
+        <div className="editor-tabs" aria-label="Open editors">{tabs.map(tab => {
+          const entry = navigation.find(item => item.id === tab)
+          const name = entry?.label ?? tab.slice('function:'.length)
+          return <div key={tab} className="editor-tab" data-active={current === tab}>
+            <Button variant="ghost" aria-pressed={current === tab} onClick={() => open(tab)}>{name}</Button>
+            {tab !== 'functions' && <Button variant="ghost" size="icon" aria-label={`Close ${name}`} onClick={() => close(tab)}><X /></Button>}
+          </div>
+        })}</div>
       </div>
-      {loading ? <p className="view" role="status">Loading workspace…</p> : !metadata ? <p className="view" role="alert">{message}</p> :
-        tabs.map(id => <section className="view" role="tabpanel" key={id} id={domId('panel', id)}
-          aria-labelledby={domId('tab', id)} hidden={id !== active}>
-          {id.startsWith('schema:') ? <SchemaView tab={id as Extract<Tab, `schema:${string}`>} /> : pages[id]}
+      {!project ? <p className="view" role="status">{status || 'Loading workspace…'}</p> :
+        tabs.map(tab => <section className="view" hidden={tab !== current} key={tab}>
+          {tab === 'functions' ? <Functions /> : tab === 'globals' ? <Globals /> : tab === 'db-table' ? <Tables />
+            : <WorkflowView id={tab.slice('function:'.length)} active={tab === current} />}
         </section>)}
     </main>
   </div>

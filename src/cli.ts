@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { dirname, posix } from 'node:path'
 import { parseArgs } from 'node:util'
 import { compile, dependenciesFor, parseBlueprint, plugins, preset, studioBlueprint, validate } from './compiler.js'
 import { extensionCatalog } from './extensions.js'
 import { functions } from './workflow.js'
 import { databaseProviders } from './database.js'
 import { testDatabase } from './database-test.js'
+import { functionFiles } from './function-files.js'
+import { executable, functionDefaults, functionProjectFile, parseFunctionProject, tableSql } from './function-project.js'
+import { runQueries } from './sqlite-functions.js'
 import { apply, discover, installPlan, plan, read, safe } from './workspace.js'
 
 const defaultBlueprint = '.bragwave/blueprint.json'
@@ -84,6 +88,8 @@ async function main() {
   }
 
   source()
+  const functionManifest = '.bragwave/function-files.json'
+  const functionSource = () => read(root, functionProjectFile)
   const host = '127.0.0.1:4500'
   const token = randomUUID()
   const fingerprint = (changes: unknown) => createHash('sha256').update(JSON.stringify(changes)).digest('hex')
@@ -110,7 +116,12 @@ async function main() {
       if (req.method === 'GET' && req.url === '/api/blueprint') {
         return send(200, { body: source(), graph: studioBlueprint(parseBlueprint(source())), plugins, databaseProviders, extensionCatalog, functions, project: root, client: `${app === 'app' ? 'lib' : 'src/lib'}/bragwave/client.ts` })
       }
-      if (req.method !== 'POST' || !['/api/plan', '/api/apply', '/api/database/test'].includes(req.url ?? '')) return send(404, {})
+      if (req.method === 'GET' && req.url === '/api/function-project') {
+        const body = functionSource()
+        return send(200, { body, project: root, graph: body ? parseFunctionProject(body) : functionDefaults })
+      }
+      const functionAction = req.url?.match(/^\/api\/function-project\/(save|plan|apply|test|table)$/)?.[1]
+      if (req.method !== 'POST' || !functionAction && !['/api/plan', '/api/apply', '/api/database/test'].includes(req.url ?? '')) return send(404, {})
       if (req.headers.origin !== `http://${host}` || req.headers['x-studio-token'] !== token) return send(403, {})
       let total = 0
       const chunks: Buffer[] = []
@@ -122,13 +133,55 @@ async function main() {
         }
         chunks.push(chunk)
       }
-      const { body, approval, base, provider } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      const { body, approval, base, provider, id } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
       if (req.url === '/api/database/test') {
         if (provider !== 'sqlite' && provider !== 'neon') return send(400, { error: 'Choose a database provider first.' })
         await testDatabase(root, provider)
         return send(200, { connected: true })
       }
       if (typeof body !== 'string') return send(400, { error: 'A blueprint is required.' })
+      if (functionAction) {
+        const project = parseFunctionProject(body)
+        if (functionAction === 'table') {
+          const sql = tableSql(project.table)
+          const dbPath = safe(root, project.path)
+          mkdirSync(dirname(dbPath), { recursive: true })
+          const { DatabaseSync } = await import('node:sqlite')
+          const db = new DatabaseSync(dbPath)
+          try { db.exec(sql) } finally { db.close() }
+          return send(200, { created: true })
+        }
+        if (functionAction === 'test') {
+          const graph = project.functions.find(graph => graph.id === id)
+          if (!graph) throw new Error('Choose a function first.')
+          const queries = executable(graph)
+          const dbPath = safe(root, project.path)
+          if (!existsSync(dbPath)) throw new Error('Create a table or configure an existing SQLite file first.')
+          const rows = runQueries(dbPath, queries, true)
+          const inputs = graph.nodes.filter(node => node.kind === 'data')
+            .map(node => ({ id: node.id, rows: [Object.fromEntries(node.fields.map(field => [field.name, field.value]))] }))
+          return send(200, { traces: [{ id: 'sqlite', rows: [{ connected: true }] }, ...inputs, ...rows] })
+        }
+        const before = functionSource()
+        if (base !== before) return send(409, { error: 'Functions changed on disk. Reload Studio.' })
+        const changes = before === body ? [] : [{ path: functionProjectFile, before, after: body }]
+        if (functionAction === 'save') {
+          apply(root, changes, null)
+          return send(200, { applied: changes.length })
+        }
+        const graph = project.functions.find(graph => graph.id === id)
+        if (!graph) throw new Error('Choose a function first.')
+        const files = functionFiles({ ...project, functions: [graph] }, app)
+        const prefix = posix.join(posix.dirname(app), 'lib/bragwave/functions') + '/'
+        const existing: Record<string, string> = JSON.parse(read(root, functionManifest) ?? '{}')
+        const retained = new Set(Object.keys(existing).filter(path => path.startsWith(prefix) && !files.has(path)))
+        const fullPlan = [...changes, ...plan(root, files, retained, prefix, functionManifest)]
+        const approvalHash = fingerprint(fullPlan)
+        if (functionAction === 'plan') return send(200, { changes: fullPlan, approval: approvalHash })
+        if (approval !== approvalHash) return send(409, { error: 'Files changed. Preview generation again.' })
+        apply(root, fullPlan, null)
+        return send(200, { applied: fullPlan.length })
+      }
       if (base !== undefined && base !== source()) return send(409, { error: 'Blueprint changed on disk. Reload Studio and review the latest version.' })
       const { changes, dependencyPlan } = preview(body)
       const hash = fingerprint({ changes, dependencyPlan })

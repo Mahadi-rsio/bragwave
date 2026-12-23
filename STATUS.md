@@ -82,3 +82,12 @@ Next acceptance test — install a real local Better Auth session and PostgreSQL
 - The Extensions editor can remove an unused schema. The code plan removes only unmodified schema files recorded by Studio. Bound schemas and locally edited generated files are protected.
 - `TMPDIR=/workspace/scratch pnpm test` passed. The packed fixture checked a real SQLite connection, generated the Neon build, applied deletion with an edit-conflict check, and proved authorized validated text persisted in SQLite. Invalid input and unauthorized requests produced no rows.
 - `pnpm build` passed after the final UI adjustments. Live Neon remains unverified. Studio did not run external migrations or push changes.
+
+## Global SQLite and function tabs
+
+- Baseline `e42d5c2`. Replaced the old Extension and workflow interface with Functions, Globals, and DB Table. New function tabs show one shared SQLite resource. Data and Query use typed ports for named values and the database binding.
+- DB Table previews additive CREATE TABLE SQL. The explicit Create table action preserves existing tables. Test executes queries in a rolled-back SQLite transaction and reports each data/query result. Normal generated calls commit successful work.
+- Generated functions live in `[src/]lib/bragwave/functions` and share a SQLite helper. They use a separate generation manifest. The previous blueprint, generated files, and data remain available, including through the legacy CLI.
+- Direct Node SQLite checks verified bind parameters, single-statement enforcement, Test rollback, and normal commit. Headless Chromium on a phone-sized viewport created a table, opened a function tab, wired SQLite, tested a query, and applied a generated TypeScript file.
+- No remote writes or external migrations. The next acceptance test is creating and running a data-bound function on a physical phone.
+- `TMPDIR=/workspace/scratch pnpm test` passed on Node.js 24.22.3 and Next.js 16.5.3. The packed fixture verified two generated functions share one SQLite helper, committed a row through the generated Next.js fixture after Studio removal, and read it through the second function.

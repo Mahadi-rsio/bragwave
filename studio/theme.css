@@ -127,3 +127,18 @@ pre { margin-top: 10px; padding: 12px; overflow: auto; max-height: 400px; border
 
 .schema-actions { display: grid; gap: 8px; justify-items: start; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--color-border); }
 .configured .button-row { margin-top: 12px; }
+
+.record-row { display: grid; grid-template-columns: minmax(0,1fr) minmax(70px,.75fr) minmax(0,1fr) auto; gap: 6px; align-items: center; margin: 8px 0; }
+.record-row select { min-width: 0; }
+.required-toggle { display: flex; align-items: center; gap: 5px; font-size: 12px; }
+.workflow-grid .inspector { grid-area: palette; }
+.workflow-grid .inspector .field { min-width: 0; }
+.workflow-grid .inspector .record-row { grid-template-columns: minmax(0,1fr) minmax(64px,.8fr); }
+.workflow-grid .inspector textarea { min-height: 125px; }
+.workflow-grid .inspector > button { margin-top: 10px; }
+.editor-tab button[aria-pressed] { height: 36px; padding: 0 8px; font-size: 12px; }
+.settings-card details { margin: 12px 0; }
+@media (max-width: 800px) {
+  .workflow-grid .inspector { margin-top: 12px; }
+  .workflow-grid .inspector .record-row { grid-template-columns: minmax(0,1fr) minmax(70px,.75fr) minmax(0,1fr) auto; }
+}

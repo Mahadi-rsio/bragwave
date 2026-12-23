@@ -16,7 +16,8 @@
     "dist",
     "fixtures",
     "templates",
-    "studio/index.html"
+    "studio/index.html",
+    "src/sqlite-functions.ts"
   ],
   "engines": {
     "node": ">=22"
