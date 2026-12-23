@@ -3,8 +3,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { parseArgs } from 'node:util'
-import { compile, preset, validate } from './compiler.js'
-import { apply, discover, plan, read, safe } from './workspace.js'
+import { compile, plugins, preset, validate } from './compiler.js'
+import { apply, discover, installPlan, plan, read, safe } from './workspace.js'
 
 const blueprint = '.bragwave/upload.json'
 const commands = ['init', 'validate', 'plan', 'generate', 'dev']
@@ -29,15 +29,20 @@ async function main() {
   }
 
   function preview(body: string) {
-    const files = compile(validate(body), app)
-    for (const extension of ['js', 'jsx', 'tsx', 'mjs', 'cjs']) {
-      const route = `${app}/api/photos/upload/route.${extension}`
-      if (read(root, route) !== null) throw new Error(`Route collision: ${route}`)
+    const graph = validate(body)
+    const files = compile(graph, app)
+    for (const plugin of graph.plugins) {
+      for (const extension of ['js', 'jsx', 'tsx', 'mjs', 'cjs']) {
+        const route = `${app}/${plugins[plugin].route}/route.${extension}`
+        if (read(root, route) !== null) throw new Error(`Route collision: ${route}`)
+      }
     }
     const changes = plan(root, files)
     const before = read(root, blueprint)
     if (before !== body) changes.unshift({ path: blueprint, before, after: body })
-    return changes
+    const dependencies = Object.assign({}, ...graph.plugins.map(plugin => plugins[plugin].dependencies))
+    const dependencyPlan = installPlan(root, dependencies)
+    return { changes, dependencyPlan }
   }
 
   if (command === 'init') {
@@ -54,11 +59,11 @@ async function main() {
     return
   }
   if (command !== 'dev') {
-    const changes = preview(source())
-    if (!changes.length) return console.log('No changes.')
-    console.log(JSON.stringify(changes, null, 2))
+    const { changes, dependencyPlan } = preview(source())
+    if (!changes.length && !dependencyPlan) return console.log('No changes.')
+    console.log(JSON.stringify({ changes, install: dependencyPlan?.packages ?? [] }, null, 2))
     if (command === 'generate' && values.apply && !values.plan) {
-      apply(root, changes)
+      apply(root, changes, dependencyPlan)
       console.log('Applied generated files.')
     }
     return
@@ -68,7 +73,7 @@ async function main() {
   const host = '127.0.0.1:4500'
   const token = randomUUID()
   const fingerprint = (changes: unknown) => createHash('sha256').update(JSON.stringify(changes)).digest('hex')
-  const asset = (name: string) => readFileSync(new URL(`../studio/${name}`, import.meta.url), 'utf8')
+  const asset = (name: string) => readFileSync(new URL(name, import.meta.url), 'utf8')
   const server = createServer(async (req, res) => {
     function send(status: number, body: unknown) {
       res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
@@ -82,14 +87,14 @@ async function main() {
           'Cache-Control': 'no-store',
           'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
         })
-        return res.end(asset('index.html').replace('__TOKEN__', token))
+        return res.end(asset('../studio/index.html').replace('__TOKEN__', token))
       }
-      if (req.method === 'GET' && (req.url === '/studio.js' || req.url === '/studio.css')) {
-        res.writeHead(200, { 'Content-Type': req.url.endsWith('.js') ? 'text/javascript' : 'text/css' })
-        return res.end(asset(req.url.slice(1)))
+      if (req.method === 'GET' && (['/editor.js', '/editor.css', '/studio.css'].includes(req.url ?? ''))) {
+        res.writeHead(200, { 'Content-Type': req.url?.endsWith('.js') ? 'text/javascript' : 'text/css' })
+        return res.end(asset(req.url === '/studio.css' ? '../studio/studio.css' : './' + req.url!.slice(1)))
       }
       if (req.method === 'GET' && req.url === '/api/blueprint') {
-        return send(200, { body: source(), client: `${app === 'app' ? 'lib' : 'src/lib'}/bragwave/client.ts` })
+        return send(200, { body: source(), defaults: JSON.parse(preset), plugins, project: root, client: `${app === 'app' ? 'lib' : 'src/lib'}/bragwave/client.ts` })
       }
       if (req.method !== 'POST' || !['/api/plan', '/api/apply'].includes(req.url ?? '')) return send(404, {})
       if (req.headers.origin !== `http://${host}` || req.headers['x-studio-token'] !== token) return send(403, {})
@@ -105,11 +110,11 @@ async function main() {
       }
       const { body, approval } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
       if (typeof body !== 'string') return send(400, { error: 'A blueprint is required.' })
-      const changes = preview(body)
-      const hash = fingerprint(changes)
-      if (req.url === '/api/plan') return send(200, { changes, approval: hash })
+      const { changes, dependencyPlan } = preview(body)
+      const hash = fingerprint({ changes, dependencyPlan })
+      if (req.url === '/api/plan') return send(200, { changes, install: dependencyPlan?.packages ?? [], approval: hash })
       if (approval !== hash) return send(409, { error: 'Project changed. Preview the plan again.' })
-      apply(root, changes)
+      apply(root, changes, dependencyPlan)
       return send(200, { applied: changes.length })
     } catch (error) {
       send(400, { error: error instanceof Error ? error.message : 'Studio request failed.' })

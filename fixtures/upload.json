@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "plugins": ["private-photo"],
   "id": "private-photo-upload",
   "maxBytes": 10485760,
   "steps": [

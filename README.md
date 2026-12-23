@@ -32,7 +32,12 @@ npx bragwave init
 npx bragwave dev
 ```
 
-Open the loopback URL printed by Studio, preview and apply the generated changes. The upload size is editable. The CLI equivalent is `npx bragwave plan` followed by `npx bragwave generate --apply`.
+Open the loopback URL printed by Studio. The React Flow canvas shows the selected blueprint. Choose built-in plugins in the sidebar, adjust the upload size, then preview and apply. Studio shows package additions before installing them. The CLI equivalent is `npx bragwave plan` followed by `npx bragwave generate --apply`.
+
+- **Private photo upload** installs sharp when needed and generates a native upload route, a typed client, and a photo receipt contract. It uses the developer-owned adapter described below.
+- **Health check** installs Zod when needed and generates `GET /api/bragwave/health`, a shared runtime schema, and the typed `await api.health.check()` client.
+
+The CLI can run from the app, one of its subdirectories, or a workspace root with one discoverable Next.js app. If several apps match, it prints their paths so you can pass `--project`. Dependency installation supports npm and pnpm. Plugin choices are stored in the versioned blueprint and resolved to built-in versions in `.bragwave/plugins.lock.json`. An already-applied plugin cannot be deselected in this version.
 
 Start PhotoVault in a second terminal from `examples/photovault`.
 
@@ -42,6 +47,6 @@ PHOTOVAULT_TEST_TOKEN=local-demo npm run dev -- --hostname 127.0.0.1
 
 Open the PhotoVault URL, sign in with `local-demo`, and upload a JPEG, PNG, or WebP. The fixture writes private objects and owner metadata under `.photovault-data/`. Stop Studio and try another upload to see the generated app run independently. The fixture only accepts its test session in Next.js development mode.
 
-For an existing project, the generated route expects a developer-owned `[src/]lib/bragwave/server/resources.ts` adapter. PhotoVault demonstrates the interface for session lookup, image decoding, private writes, metadata persistence, and cleanup. Behind a trusted proxy, set `BRAGWAVE_UPLOAD_ORIGIN` to the app's public origin so the generated route can check browser writes.
+For an existing project, the generated route expects a developer-owned `[src/]lib/bragwave/server/resources.ts` adapter. PhotoVault demonstrates the interface for session lookup, private writes, metadata persistence, and cleanup. Behind a trusted proxy, set `BRAGWAVE_UPLOAD_ORIGIN` to the app's public origin so the generated route can check browser writes.
 
-The current editor supports the fixed upload workflow and file-size changes. Better Auth, PostgreSQL, editable wiring, runtime traces, and provider integrations are pending.
+The current React Flow canvas supports node dragging, zooming, and panning. Better Auth, PostgreSQL, editable wiring, runtime traces, and provider integrations are pending.

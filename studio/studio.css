@@ -12,10 +12,11 @@ h2 { font-size: 16px; margin: 0 0 16px; }
 aside { display: grid; align-content: start; gap: 16px; }
 section:not(.intro) { background: #1b202a; border: 1px solid #343d4d; border-radius: 12px; padding: 20px; min-width: 0; }
 .workflow { background-image: radial-gradient(#384457 1px, transparent 1px) !important; background-size: 19px 19px !important; }
-ol { list-style: none; margin: 0; padding: 0; max-width: 360px; }
-li { position: relative; display: grid; gap: 6px; border: 1px solid #526378; border-left: 3px solid #a2eac8; border-radius: 8px; background: #242c3a; padding: 12px 15px; }
-li + li { margin-top: 14px; }
-li + li::before { position: absolute; content: ''; background: #a2eac8; height: 14px; width: 1px; top: -15px; left: 24px; }
+#steps { height: 455px; }
+#plugins label { display: flex; align-items: center; gap: 9px; margin: 10px 0; }
+#plugins input { width: auto; margin: 0; }
+#usage { white-space: pre-line; }
+#project { overflow: hidden; text-overflow: ellipsis; margin-left: 16px; }
 input { display: block; margin-top: 8px; width: 100%; font: inherit; color: inherit; border: 1px solid #526378; background: #121821; border-radius: 6px; padding: 8px; }
 code, p { overflow-wrap: anywhere; }
 .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }

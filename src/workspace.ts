@@ -1,21 +1,72 @@
+import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, globSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
+function project(path: string) {
+  const body = read(path, 'package.json')
+  if (!body) return null
+  const pkg = JSON.parse(body)
+  if (!pkg.dependencies?.next && !pkg.devDependencies?.next) return null
+  const apps = ['app', 'src/app'].filter(app => ['tsx', 'ts', 'jsx', 'js'].some(
+    ext => existsSync(safe(path, `${app}/layout.${ext}`)),
+  ))
+  if (!apps.length) return null
+  if (apps.length > 1) throw new Error(`Multiple App Router layouts in ${path}`)
+  return { root: path, app: apps[0] }
+}
+
 export function discover(start: string) {
-  for (let candidate = resolve(start); ; candidate = dirname(candidate)) {
-    const manifest = join(candidate, 'package.json')
-    if (existsSync(manifest)) {
-      const pkg = JSON.parse(readFileSync(manifest, 'utf8'))
-      if (pkg.dependencies?.next || pkg.devDependencies?.next) {
-        const apps = ['app', 'src/app'].filter(app => readdirSync(candidate).includes(app.split('/')[0]) &&
-          ['tsx', 'ts', 'jsx', 'js'].some(ext => existsSync(join(candidate, app, `layout.${ext}`))))
-        if (apps.length !== 1) throw new Error(`Expected one App Router layout in ${candidate}`)
-        return { root: realpathSync(candidate), app: apps[0] }
-      }
+  for (let candidate = realpathSync(resolve(start)); ; candidate = dirname(candidate)) {
+    const match = project(candidate)
+    if (match) return match
+    const manifest = JSON.parse(read(candidate, 'package.json') ?? '{}')
+    const entries = manifest.workspaces?.packages ?? manifest.workspaces
+    const patterns = Array.isArray(entries)
+      ? entries.filter((entry): entry is string => typeof entry === 'string' && !entry.startsWith('!') && !entry.split('/').includes('..') && !entry.startsWith('/'))
+      : ['apps/*', 'packages/*']
+    const children = globSync(patterns.map(pattern => `${pattern}/package.json`), {
+      cwd: candidate, exclude: ['**/node_modules/**', '**/.git/**'],
+    }).map(path => project(dirname(safe(candidate, path)))).filter(match => match !== null)
+    if (children.length === 1) return children[0]
+    if (children.length > 1) throw new Error(`Multiple Next.js apps. Choose --project:\n${children.map(child => child.root).join('\n')}`)
+    if (dirname(candidate) === candidate || existsSync(join(candidate, '.git'))) {
+      throw new Error('No Next.js App Router project found. Pass --project <path>.')
     }
-    if (dirname(candidate) === candidate) throw new Error('No Next.js App Router project found. Pass --project <path>.')
   }
+}
+
+export function installPlan(root: string, dependencies: Record<string, string>) {
+  const manifest = read(root, 'package.json')
+  const pkg = JSON.parse(manifest ?? '{}')
+  const packages = Object.entries(dependencies).flatMap(([name, version]) => {
+    const current = pkg.dependencies?.[name]
+    const installed = typeof current === 'string' ? current.match(/^[~^]?(\d+)\.(\d+)\.\d+$/) : null
+    const [major, minor] = version.split('.')
+    if (installed?.[1] === major && (major !== '0' || installed[2] === minor)) return []
+    if (current !== undefined) throw new Error(`Resolve the existing ${name} version before installing ${name}@${version}.`)
+    return [`${name}@${version}`]
+  })
+  if (!packages.length) return null
+  let manager: string | undefined
+  for (let candidate = root; ; candidate = dirname(candidate)) {
+    const config = JSON.parse(read(candidate, 'package.json') ?? '{}')
+    manager = typeof config.packageManager === 'string' ? config.packageManager.split('@')[0] :
+      ['pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'package-lock.json'].find(file => existsSync(join(candidate, file)))?.split(/[.-]/)[0]
+    if (manager || dirname(candidate) === candidate || existsSync(join(candidate, '.git'))) break
+  }
+  if (!manager || manager === 'package') manager = 'npm'
+  if (manager !== 'npm' && manager !== 'pnpm') throw new Error(`Dependency installation currently supports npm and pnpm. Detected ${manager}.`)
+  const args = manager === 'npm'
+    ? ['install', '--save-prod', '--ignore-scripts', '--no-audit', '--no-fund', ...packages]
+    : ['add', '--save-prod', '--ignore-scripts', ...packages]
+  return { manager, args, packages, manifest }
+}
+
+export function install(root: string, dependencyPlan: ReturnType<typeof installPlan>) {
+  if (!dependencyPlan) return
+  if (read(root, 'package.json') !== dependencyPlan.manifest) throw new Error('Stale dependency plan. Preview it again.')
+  execFileSync(dependencyPlan.manager, dependencyPlan.args, { cwd: root, stdio: 'pipe', timeout: 120_000 })
 }
 
 export function safe(root: string, path: string) {
@@ -47,6 +98,9 @@ type Change = { path: string; before: string | null; after: string }
 
 export function plan(root: string, files: Map<string, string>): Change[] {
   const hashes = JSON.parse(read(root, manifest) ?? '{}')
+  for (const path of Object.keys(hashes)) {
+    if (!files.has(path)) throw new Error('Removing an applied plugin is not supported. Keep its selection in the blueprint.')
+  }
   const changes: Change[] = []
   const next = Object.fromEntries([...files].map(([path, body]) => [path, digest(body)]))
   for (const [path, after] of [...files, [manifest, JSON.stringify(next, null, 2) + '\n']]) {
@@ -71,12 +125,16 @@ function replace(root: string, path: string, body: string) {
   }
 }
 
-export function apply(root: string, changes: Change[]) {
-  if (!changes.length) return
+export function apply(root: string, changes: Change[], dependencyPlan: ReturnType<typeof installPlan>) {
+  if (!changes.length && !dependencyPlan) return
   const journal = '.bragwave/apply-journal.json'
   writeFileSync(safe(root, journal), JSON.stringify(changes), { flag: 'wx', mode: 0o600 })
   const applied: Change[] = []
   try {
+    for (const change of changes) {
+      if (read(root, change.path) !== change.before) throw new Error(`Stale plan: ${change.path}`)
+    }
+    install(root, dependencyPlan)
     for (const change of changes) {
       if (read(root, change.path) !== change.before) throw new Error(`Stale plan: ${change.path}`)
       replace(root, change.path, change.after)

@@ -5,22 +5,24 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="studio-token" content="__TOKEN__">
   <title>Bragwave Studio</title>
+  <link rel="stylesheet" href="/editor.css">
   <link rel="stylesheet" href="/studio.css">
-  <script type="module" src="/studio.js"></script>
+  <script type="module" src="/editor.js"></script>
 </head>
 <body>
-  <header><strong>Bragwave Studio</strong><span>Local workspace</span></header>
+  <header><strong>Bragwave Studio</strong><span id="project">Local workspace</span></header>
   <main>
     <section class="intro">
-      <h1>Private photo upload</h1>
-      <span class="endpoint"><b>POST</b> /api/photos/upload</span>
+      <h1>Next.js blueprint</h1>
+
     </section>
     <div class="workspace">
       <section class="workflow" aria-labelledby="flow-heading">
         <h2 id="flow-heading">Workflow</h2>
-        <ol id="steps"></ol>
+        <div id="steps" aria-label="Blueprint graph"></div>
       </section>
       <aside>
+        <section><h2>Built-in plugins</h2><div id="plugins"></div></section>
         <section>
           <h2>Image policy</h2>
           <label for="limit">Maximum file size in bytes</label>
@@ -30,7 +32,7 @@
         <section>
           <h2>Use in your app</h2>
           <p id="client-path"></p>
-          <code>await api.photos.upload({ file })</code>
+          <code id="usage"></code>
         </section>
       </aside>
     </div>

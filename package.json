@@ -17,12 +17,16 @@
   },
   "packageManager": "pnpm@11.25.0",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && esbuild studio/studio.js --bundle --format=esm --minify --outfile=dist/editor.js",
     "prepack": "npm run build",
     "test": "npm run build && node tests/packed.mjs"
   },
   "devDependencies": {
     "@types/node": "22.19.15",
+    "@xyflow/react": "^12.12.1",
+    "esbuild": "0.28.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "5.9.3"
   }
 }

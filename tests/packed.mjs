@@ -31,15 +31,16 @@ try {
   assert.throws(() => cli('validate'))
   writeFileSync(file, first)
 
-  const srcProject = join(consumer, '_src-check')
+  const workspace = join(consumer, '_src-check')
+  const srcProject = join(workspace, 'apps', 'web')
   mkdirSync(join(srcProject, 'src/app'), { recursive: true })
   cpSync(join(fixture, 'package.json'), join(srcProject, 'package.json'))
   cpSync(join(fixture, 'app/layout.tsx'), join(srcProject, 'src/app/layout.tsx'))
-  cli('init', '--project', srcProject)
-  cli('generate', '--project', srcProject, '--apply')
+  cli('init', '--project', workspace)
+  cli('generate', '--project', workspace, '--apply')
   assert.match(readFileSync(join(srcProject, 'src/app/api/photos/upload/route.ts'), 'utf8'), /uploadPhoto/)
   assert.match(cli('init', '--project', srcProject), /No changes/)
-  rmSync(srcProject, { recursive: true })
+  rmSync(workspace, { recursive: true })
 
   cli('generate', '--apply')
   assert.equal(readFileSync(join(consumer, 'app/page.tsx'), 'utf8'), readFileSync(join(fixture, 'app/page.tsx'), 'utf8'))
@@ -53,10 +54,14 @@ try {
   const studio = spawn(process.execPath, ['node_modules/@bragwave/studio/dist/cli.js', 'dev'], { cwd: consumer, stdio: 'inherit' })
   await withServer(studio, 'http://127.0.0.1:4500', async base => {
     const html = await (await fetch(base)).text()
+    assert.match(html, /editor.js/)
+    assert.equal((await fetch(base + '/editor.js')).status, 200)
+    assert.equal((await fetch(base + '/editor.css')).status, 200)
     const token = html.match(/name="studio-token" content="([^"]+)"/)?.[1]
     assert.ok(token)
     const draft = JSON.parse(first)
     draft.maxBytes = 100
+    draft.plugins.push('health-check')
     const body = JSON.stringify(draft, null, 2) + '\n'
     const headers = { origin: base, 'x-studio-token': token, 'content-type': 'application/json' }
     const post = (action, data, requestHeaders = headers) =>
@@ -64,11 +69,16 @@ try {
     assert.equal((await post('plan', { body }, { ...headers, origin: 'https://example.com' })).status, 403)
     const preview = await post('plan', { body })
     assert.equal(preview.status, 200)
-    const { approval } = await preview.json()
+    const { approval, install } = await preview.json()
+    assert.deepEqual(install, ['zod@4.6.7'])
+    const manifest = () => JSON.parse(readFileSync(join(consumer, 'package.json'), 'utf8'))
+    assert.equal(manifest().dependencies.zod, undefined)
     assert.equal(readFileSync(file, 'utf8'), first)
     assert.equal((await post('apply', { body, approval: 'stale' })).status, 409)
     assert.equal((await post('apply', { body, approval })).status, 200)
     assert.equal(readFileSync(file, 'utf8'), body)
+    assert.match(manifest().dependencies.zod, /4\.6\.7/)
+    assert.match(cli('generate', '--apply'), /No changes/)
   })
 
   run('npm', ['uninstall', '--no-audit', '--no-fund', '@bragwave/studio'])
@@ -90,6 +100,9 @@ try {
   }
   const cookie = 'photovault-test=fixture-session'
   await withServer(next('start'), base, async () => {
+    const health = await fetch(base + '/api/bragwave/health')
+    assert.equal(health.status, 200)
+    assert.deepEqual(await health.json(), { status: 'ok' })
     assert.equal((await upload(png, cookie)).status, 401)
   })
   await withServer(next('dev'), base, async () => {
