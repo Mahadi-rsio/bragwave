@@ -5,7 +5,8 @@
     "target": "ES2023",
     "rootDir": "src",
     "outDir": "dist",
-    "noEmitOnError": true
+    "noEmitOnError": true,
+    "declaration": true
   },
   "include": ["src"]
 }

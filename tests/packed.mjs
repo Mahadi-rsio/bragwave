@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, cpSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 
@@ -24,7 +25,7 @@ try {
   assert.equal(readFileSync(file, 'utf8'), first)
   assert.equal(statSync(file).mtimeMs, initTime)
   cli('validate')
-  writeFileSync(file, first.replace('"version": 1', '"version": 2'))
+  writeFileSync(file, first.replace('"version": 2', '"version": 3'))
   assert.throws(() => cli('validate'))
   writeFileSync(file, JSON.stringify({ ...JSON.parse(first), plugins: ['text-transform'] }))
   assert.throws(() => cli('validate'))
@@ -63,8 +64,9 @@ try {
     assert.equal((await fetch(base + '/editor.css')).status, 200)
     const token = html.match(/name="studio-token" content="([^"]+)"/)?.[1]
     assert.ok(token)
-    const draft = JSON.parse(first)
-    draft.plugins.push('text-stats', 'text-transform')
+    const draft = { version: 1, id: 'starter', plugins: ['health-check'] }
+    draft.plugins.push('text-stats', 'text-transform', 'database', 'database-check', 'database-notes')
+    draft.database = { provider: 'sqlite' }
     draft.connections = [
       { source: 'request', target: 'uppercase' },
       { source: 'uppercase', target: 'response' },
@@ -78,10 +80,18 @@ try {
     const rejected = await post('plan', { body: JSON.stringify(invalid) })
     assert.equal(rejected.status, 400)
     assert.match((await rejected.json()).error, /connect Text input/)
+    const noConnector = { ...draft, plugins: draft.plugins.filter(plugin => plugin !== 'database') }
+    const missing = await post('plan', { body: JSON.stringify(noConnector) })
+    assert.equal(missing.status, 400)
+    assert.match((await missing.json()).error, /requires Database Connector/)
+    const badProvider = { ...draft, database: { provider: 'unknown' } }
+    assert.equal((await post('plan', { body: JSON.stringify(badProvider) })).status, 400)
+    const unexpectedSetting = { ...draft, database: { provider: 'neon', url: 'placeholder' } }
+    assert.equal((await post('plan', { body: JSON.stringify(unexpectedSetting) })).status, 400)
     const preview = await post('plan', { body })
     assert.equal(preview.status, 200)
     const { approval, install } = await preview.json()
-    assert.deepEqual(install, [])
+    assert.deepEqual(install, ['server-only@0.0.1'])
     const manifest = () => JSON.parse(readFileSync(join(consumer, 'package.json'), 'utf8'))
     assert.match(manifest().dependencies.zod, /4\.6\.7/)
     assert.equal(readFileSync(file, 'utf8'), first)
@@ -100,16 +110,96 @@ try {
     const { approval: lowerApproval } = await rewire.json()
     assert.equal((await post('apply', { body: lower, approval: lowerApproval })).status, 200)
     assert.match(readFileSync(transformRoute, 'utf8'), /\.toLowerCase\(\)/)
+    const migrated = await (await fetch(base + '/api/blueprint')).json()
+    assert.equal(migrated.body, lower)
+    assert.equal(migrated.graph.version, 2)
+    assert.equal(migrated.graph.workflow.nodes[2].kind, 'lowercase')
+    assert.equal(migrated.extensionCatalog[0].id, 'text-schema')
+    const workflow = migrated.graph
+    workflow.extensions[0].settings = { inputName: 'message', maxLength: 11, allowEmpty: false }
+    const invalidPort = structuredClone(workflow)
+    invalidPort.workflow.edges[0].targetPort = 'text'
+    const badEdge = await post('plan', { body: JSON.stringify(invalidPort) })
+    assert.equal(badEdge.status, 400)
+    assert.match((await badEdge.json()).error, /matching output and input/)
+    const missingSchema = structuredClone(workflow)
+    missingSchema.extensions = []
+    const noSchema = await post('plan', { body: JSON.stringify(missingSchema) })
+    assert.equal(noSchema.status, 400)
+    assert.match((await noSchema.json()).error, /choose a Text Schema/)
+    const cycle = structuredClone(workflow)
+    const [request, validate, lowerNode, response] = cycle.workflow.nodes
+    const upperNode = { id: 'upper', kind: 'uppercase', position: { x: 0, y: 400 } }
+    cycle.workflow.nodes = [request, validate, lowerNode, upperNode, response]
+    cycle.workflow.edges.push(
+      { source: 'upper', sourcePort: 'text', target: 'upper', targetPort: 'text' },
+    )
+    assert.equal((await post('plan', { body: JSON.stringify(cycle) })).status, 400)
+    const v2 = JSON.stringify(workflow, null, 2) + '\n'
+    assert.equal((await post('plan', { body: v2, base: first })).status, 409)
+    const planV2 = await post('plan', { body: v2, base: lower })
+    assert.equal(planV2.status, 200)
+    const { approval: approvalV2 } = await planV2.json()
+    assert.equal((await post('apply', { body: v2, base: lower, approval: approvalV2 })).status, 200)
+    assert.equal(readFileSync(file, 'utf8'), v2)
+    assert.match(readFileSync(transformRoute, 'utf8'), /parsed.data\["message"\]\.toLowerCase/)
+    workflow.workflow.nodes[0].position.x += 50
+    const layoutOnly = await post('plan', { body: JSON.stringify(workflow, null, 2) + '\n', base: v2 })
+    assert.deepEqual((await layoutOnly.json()).changes.map(change => change.path), ['.bragwave/blueprint.json'])
+
   })
+
+  const testRoute = join(consumer, 'app/api/database-test')
+  mkdirSync(testRoute)
+  writeFileSync(join(testRoute, 'route.ts'), `
+import { checkDatabase } from '../../../lib/bragwave/server/database-check'
+import { createNote, findNote } from '../../../lib/bragwave/server/database-notes'
+export const runtime = 'nodejs'
+export async function POST(request: Request) {
+  const ready = await checkDatabase()
+  const note = await createNote(await request.json())
+  return Response.json({ ready, note, found: await findNote(note.id) })
+}
+`)
+  const sqliteBlueprint = readFileSync(file, 'utf8')
+  const neon = JSON.parse(sqliteBlueprint)
+  neon.database.provider = 'neon'
+  writeFileSync(file, JSON.stringify(neon))
+  assert.deepEqual(JSON.parse(cli('plan')).install, ['@neondatabase/serverless@1.2.2'])
+  cli('generate', '--apply')
+  run('npm', ['run', 'build'])
+  writeFileSync(file, sqliteBlueprint)
+  cli('generate', '--apply')
+
+  const databasePath = join(consumer, 'test.sqlite')
+  const database = new DatabaseSync(databasePath)
+  database.exec(readFileSync(join(consumer, '.bragwave/sql/notes.sql'), 'utf8'))
+  assert.equal((database.prepare('SELECT COUNT(*) AS count FROM bragwave_notes').get()).count, 0)
+  database.close()
 
   run('npm', ['uninstall', '--no-audit', '--no-fund', '@bragwave/studio'])
   run('npm', ['run', 'build'])
   const port = process.env.PHOTOVAULT_TEST_PORT ?? '4619'
   const base = 'http://127.0.0.1:' + port
   const next = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', port], {
-    cwd: consumer, stdio: 'inherit',
+    cwd: consumer, stdio: 'inherit', env: { ...process.env, BRAGWAVE_SQLITE_PATH: databasePath },
   })
   await withServer(next, base, async () => {
+    const title = "O'Reilly ? $1"
+    const saved = await fetch(base + '/api/database-test', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title }),
+    })
+    assert.equal(saved.status, 200)
+    const { ready, note, found } = await saved.json()
+    assert.equal(ready, true)
+    assert.equal(note.title, title)
+    assert.deepEqual(found, note)
+    const persisted = new DatabaseSync(databasePath)
+    try {
+      assert.equal(persisted.prepare('SELECT title FROM bragwave_notes WHERE id = ?').get(note.id).title, title)
+    } finally {
+      persisted.close()
+    }
     const health = await fetch(base + '/api/bragwave/health')
     assert.equal(health.status, 200)
     assert.deepEqual(await health.json(), { status: 'ok' })
@@ -121,17 +211,19 @@ try {
     assert.deepEqual(await result.json(), { words: 2, characters: 11 })
     const empty = await stats({ text: '' })
     assert.deepEqual(await empty.json(), { words: 0, characters: 0 })
-    await checkTextStatsClient(base)
+    await checkGeneratedClients(base)
     assert.equal((await stats({ text: 42 })).status, 400)
     assert.equal((await stats({ text: 'x'.repeat(1001) })).status, 400)
     assert.equal((await stats({ text: 'x'.repeat(8192) })).status, 413)
     const transform = input => fetch(base + '/api/bragwave/text-transform', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
     })
-    const transformed = await transform({ text: 'Hello WORLD' })
+    const transformed = await transform({ message: 'Hello WORLD' })
     assert.equal(transformed.status, 200)
     assert.deepEqual(await transformed.json(), { text: 'hello world' })
-    assert.equal((await transform({ text: 42 })).status, 400)
+    assert.equal((await transform({ message: 42 })).status, 400)
+    assert.equal((await transform({ message: '' })).status, 400)
+    assert.equal((await transform({ message: 'longer than eleven' })).status, 400)
   })
   console.log('Packed CLI, consumer build and endpoint checks passed')
 } finally {
@@ -158,22 +250,25 @@ async function withServer(server, base, test) {
   }
 }
 
-async function checkTextStatsClient(base) {
+async function checkGeneratedClients(base) {
   const require = createRequire(join(consumer, 'package.json'))
   const { transpileModule, ModuleKind } = require('typescript')
   const target = join(consumer, '.client-test')
-  mkdirSync(target)
-  for (const name of ['text-stats-client', 'text-stats-schema']) {
+  mkdirSync(join(target, 'schemas'), { recursive: true })
+  for (const name of ['text-stats-client', 'text-stats-schema', 'text-transform-client', 'text-transform-schema', 'schemas/text-schema']) {
     const source = readFileSync(join(consumer, 'lib/bragwave', name + '.ts'), 'utf8')
     const { outputText } = transpileModule(source, { compilerOptions: { module: ModuleKind.CommonJS } })
     writeFileSync(join(target, name + '.js'), outputText)
   }
   const { textStats } = require(join(target, 'text-stats-client.js'))
+  const { textTransform } = require(join(target, 'text-transform-client.js'))
   const fetchHttp = globalThis.fetch
   try {
     globalThis.fetch = (path, options) => fetchHttp(new URL(path, base), options)
     assert.deepEqual(await textStats.analyze({ text: 'hello 🌊' }), { words: 2, characters: 7 })
     await assert.rejects(textStats.analyze({ text: 42 }))
+    assert.deepEqual(await textTransform.run({ message: 'HELLO' }), { text: 'hello' })
+    await assert.rejects(textTransform.run({ text: 'wrong field' }))
   } finally {
     globalThis.fetch = fetchHttp
     rmSync(target, { recursive: true, force: true })

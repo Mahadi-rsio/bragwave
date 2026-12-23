@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS bragwave_notes (
+  id TEXT PRIMARY KEY NOT NULL,
+  title TEXT NOT NULL
+);

@@ -8,9 +8,9 @@ export async function POST(request: Request) {
 
   const parsed = textTransformInputSchema.safeParse(body.input)
   if (!parsed.success) {
-    return Response.json({ error: 'Send a text string of at most 1,000 UTF-16 code units.' }, { status: 400 })
+    return Response.json({ error: 'Input does not match the text schema.' }, { status: 400 })
   }
 
-  const result: TextTransform = { text: parsed.data.text.__OPERATION__() }
+  const result: TextTransform = { text: parsed.data[__FIELD__]__OPERATIONS__ }
   return Response.json(result)
 }

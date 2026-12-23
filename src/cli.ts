@@ -3,7 +3,10 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { parseArgs } from 'node:util'
-import { compile, parseBlueprint, plugins, preset, validate } from './compiler.js'
+import { compile, dependenciesFor, parseBlueprint, plugins, preset, studioBlueprint, validate } from './compiler.js'
+import { extensionCatalog } from './extensions.js'
+import { functions } from './workflow.js'
+import { databaseProviders } from './database.js'
 import { apply, discover, installPlan, plan, read, safe } from './workspace.js'
 
 const defaultBlueprint = '.bragwave/blueprint.json'
@@ -36,8 +39,10 @@ async function main() {
     const graph = validate(body)
     const files = compile(graph, app)
     for (const plugin of graph.plugins) {
+      const metadata = plugins[plugin]
+      if (!('route' in metadata)) continue
       for (const extension of ['js', 'jsx', 'tsx', 'mjs', 'cjs']) {
-        const route = `${app}/${plugins[plugin].route}/route.${extension}`
+        const route = `${app}/${metadata.route}/route.${extension}`
         if (read(root, route) !== null) throw new Error(`Route collision: ${route}`)
       }
     }
@@ -48,7 +53,7 @@ async function main() {
     const changes = plan(root, files, retired)
     const before = read(root, blueprint)
     if (before !== body) changes.unshift({ path: blueprint, before, after: body })
-    const dependencies = Object.assign({}, ...graph.plugins.map(plugin => plugins[plugin].dependencies))
+    const dependencies = dependenciesFor(graph)
     const dependencyPlan = installPlan(root, dependencies)
     return { changes, dependencyPlan }
   }
@@ -102,7 +107,7 @@ async function main() {
         return res.end(asset(req.url === '/studio.css' ? '../studio/studio.css' : './' + req.url!.slice(1)))
       }
       if (req.method === 'GET' && req.url === '/api/blueprint') {
-        return send(200, { body: source(), graph: parseBlueprint(source()), plugins, project: root, client: `${app === 'app' ? 'lib' : 'src/lib'}/bragwave/client.ts` })
+        return send(200, { body: source(), graph: studioBlueprint(parseBlueprint(source())), plugins, databaseProviders, extensionCatalog, functions, project: root, client: `${app === 'app' ? 'lib' : 'src/lib'}/bragwave/client.ts` })
       }
       if (req.method !== 'POST' || !['/api/plan', '/api/apply'].includes(req.url ?? '')) return send(404, {})
       if (req.headers.origin !== `http://${host}` || req.headers['x-studio-token'] !== token) return send(403, {})
@@ -116,8 +121,9 @@ async function main() {
         }
         chunks.push(chunk)
       }
-      const { body, approval } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      const { body, approval, base } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
       if (typeof body !== 'string') return send(400, { error: 'A blueprint is required.' })
+      if (base !== undefined && base !== source()) return send(409, { error: 'Blueprint changed on disk. Reload Studio and review the latest version.' })
       const { changes, dependencyPlan } = preview(body)
       const hash = fingerprint({ changes, dependencyPlan })
       if (req.url === '/api/plan') return send(200, { changes, install: dependencyPlan?.packages ?? [], approval: hash })

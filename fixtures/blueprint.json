@@ -1,5 +1,10 @@
 {
-  "version": 1,
+  "version": 2,
   "id": "starter",
-  "plugins": ["health-check"]
+  "plugins": ["health-check"],
+  "extensions": [],
+  "workflow": {
+    "nodes": [],
+    "edges": []
+  }
 }

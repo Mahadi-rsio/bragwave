@@ -6,6 +6,9 @@
   "bin": {
     "bragwave": "dist/cli.js"
   },
+  "exports": {
+    "./extensions": { "types": "./dist/extensions.d.ts", "default": "./dist/extensions.js" }
+  },
   "files": [
     "dist",
     "fixtures",

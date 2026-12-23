@@ -10,39 +10,55 @@
   <script type="module" src="/editor.js"></script>
 </head>
 <body>
-  <header><strong>Bragwave Studio</strong><span id="project">Local workspace</span></header>
+  <header><strong>Bragwave Studio</strong><span id="project"></span></header>
   <main>
-    <section class="intro">
-      <h1>Next.js blueprint</h1>
-
-    </section>
-    <div class="workspace">
-      <section class="workflow" aria-labelledby="flow-heading">
-        <h2 id="flow-heading">Workflow</h2>
-        <div id="steps" aria-label="Blueprint graph"></div>
+    <h1>Workflow</h1>
+    <nav class="workspace-tabs" aria-label="Workspace panels">
+      <button type="button" data-panel="extensions">Extensions</button>
+      <button type="button" data-panel="canvas" aria-pressed="true">Canvas</button>
+      <button type="button" data-panel="functions">Functions</button>
+    </nav>
+    <div class="workspace" data-active="canvas">
+      <aside id="extensions" class="panel">
+        <h2>Extension Manager</h2>
+        <div id="extension-list"></div>
+        <button id="add-extension" type="button">Add Text Schema</button>
+        <form id="extension-form" hidden>
+          <h3 id="extension-title"></h3>
+          <div id="extension-fields"></div>
+          <div id="extension-actions" class="actions"></div>
+          <pre id="extension-result" hidden></pre>
+        </form>
+        <details>
+          <summary>Existing integrations</summary>
+          <div id="plugins"></div>
+          <div id="database-settings" hidden>
+            <label for="database-provider">Database provider</label>
+            <select id="database-provider"></select>
+            <p id="database-env"></p>
+          </div>
+        </details>
+      </aside>
+      <section id="canvas" class="panel">
+        <h2>Canvas</h2>
+        <p>Connect matching dots. Select a node to edit its settings.</p>
+        <div id="steps" aria-label="Function graph"></div>
       </section>
-      <aside>
-        <section><h2>Built-in plugins</h2><div id="plugins"></div></section>
-        <section id="connection-help" hidden>
-          <h2>Connect Text Transform</h2>
-          <p>Drag or tap the dots to connect Text input → Uppercase or Lowercase → JSON response.</p>
-          <button id="clear-connections" type="button">Clear connections</button>
-        </section>
-        <section>
-          <h2>Use in your app</h2>
-          <p id="client-path"></p>
-          <code id="usage"></code>
-        </section>
+      <aside id="functions" class="panel">
+        <h2>Functions</h2>
+        <div id="function-list"></div>
+        <div id="inspector" aria-live="polite"></div>
       </aside>
     </div>
-    <section class="changes">
+    <section class="panel generation">
       <div class="actions">
-        <h2>Generated changes</h2>
-        <button id="preview">Preview changes</button>
-        <button id="apply" disabled>Apply</button>
+        <h2>Generate Code</h2>
+        <button id="preview" type="button">Preview changes</button>
+        <button id="apply" type="button" disabled>Apply</button>
       </div>
       <p id="status" role="status" aria-live="polite"></p>
       <div id="changes"></div>
+      <details><summary>Use in your app</summary><p id="client-path"></p><code id="usage"></code></details>
     </section>
   </main>
 </body>

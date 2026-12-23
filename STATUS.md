@@ -42,3 +42,19 @@ Next acceptance test — install a real local Better Auth session and PostgreSQL
 - Photo Upload was removed from the built-in catalog, templates, and demo. Older blueprint filenames still load, and existing upload files and package dependencies are retained.
 - `TMPDIR=/workspace/scratch pnpm test` passed. The packed test rejects invalid connections, verifies that rewiring changes the generated code, and calls the resulting Next.js route after Studio is removed. Headless Chromium verified mouse and touch drags and previewed the connected workflow.
 - No remote writes or external provider actions. The next graph acceptance test is connecting independently reusable nodes across plugins with compatible ports.
+
+## Shared database connector
+
+- Baseline `217f2d4` with local changes. The Database Connector emits one server-only query interface for the provider selected in the blueprint. Database Check and Database Notes declare and share that resource. Studio rejects a missing connector, an unknown provider, and unexpected database settings in the blueprint.
+- SQLite uses Node's built-in driver. Neon PostgreSQL uses `@neondatabase/serverless@1.2.2`. Neither Apply nor the generated connector applies schema migrations. Database Notes emits a reviewable SQL file.
+- Headless Chromium verified the shared resource, provider setting, and Neon package preview. A focused compile check confirmed that database modules do not enter the generated client.
+- A live Neon connection and remote schema remain unverified. The next acceptance test is an authorized Neon sandbox run that applies the notes schema and uses the same generated check, create, and find functions.
+- `TMPDIR=/workspace/scratch pnpm test` passed on Node.js 24.22.3 and Next.js 16.5.3. The Neon adapter built in a packed consumer. After switching to SQLite and uninstalling Studio, the production Next.js fixture checked connectivity, inserted and read a record through the shared connector, and confirmed the persisted row directly from SQLite.
+
+## Extension Manager and Function Canvas
+
+- Working tree builds on the existing shared database prototype. New blueprints use version 2. Studio opens supported version 1 blueprints as editable drafts and writes the upgrade only on Apply.
+- Text Schema is bundled and uses Studio-rendered text, number, and switch controls. Its saved output is selected in Validate Text settings. The compiler validates one typed function chain and emits the Zod schema, route, and client. Canvas-only moves leave generated files unchanged.
+- Headless Chromium verified schema settings save, mouse and touch wiring, draft reload, and code preview. Studio also rejects stale on-disk blueprints during preview and apply.
+- PostgreSQL schema introspection, Drizzle generation, migrations, and third-party extension installation are outside this release. No external services or remote writes were performed.
+- `TMPDIR=/workspace/scratch pnpm test` passed on Node.js 24.22.3 and Next.js 16.5.3. The packed fixture exercised legacy migration, invalid bindings and edges, coordinate-only diffs, the generated typed client, input limits, and Next.js runtime after Studio removal. The existing SQLite/Neon build regression checks also passed. The next acceptance test is using one PostgreSQL table model in both Insert Row and Find Row workflows.
