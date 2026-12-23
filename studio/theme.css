@@ -142,3 +142,14 @@ pre { margin-top: 10px; padding: 12px; overflow: auto; max-height: 400px; border
   .workflow-grid .inspector { margin-top: 12px; }
   .workflow-grid .inspector .record-row { grid-template-columns: minmax(0,1fr) minmax(70px,.75fr) minmax(0,1fr) auto; }
 }
+
+
+.workflow-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "canvas" "inspector"; grid-template-rows: auto auto; }
+.workflow-grid .inspector { grid-area: inspector; }
+.workflow-grid .inspector .record-row { grid-template-columns: minmax(0, 1fr) minmax(75px, .6fr) minmax(0, 1fr) auto; align-items: end; }
+.record-row label { min-width: 0; display: grid; gap: 4px; font-size: 12px; }
+.node-menu { position: relative; }
+.node-menu summary { list-style: none; display: flex; align-items: center; gap: 6px; border: 1px solid var(--color-input); border-radius: 6px; padding: 7px 10px; }
+.node-menu summary::-webkit-details-marker { display: none; }
+.node-options { position: absolute; z-index: 4; top: calc(100% + 5px); right: 0; display: grid; min-width: 145px; padding: 4px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-card); box-shadow: 0 2px 8px #17233824; }
+.node-options button { justify-content: start; }

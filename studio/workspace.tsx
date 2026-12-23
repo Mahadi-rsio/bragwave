@@ -1,64 +1,36 @@
 import { useEffect, useRef, useState } from 'react'
 import { Background, Controls, Handle, Position, ReactFlow, type Connection, type Node as FlowNode, type NodeProps, type ReactFlowInstance } from '@xyflow/react'
-import { Database, Play, Plus, Trash2 } from 'lucide-react'
-import { databaseNode, type Field, type FunctionNode, type Link, type Value } from '../src/function-project'
+import { ChevronDown, Database, Play, Plus, Trash2 } from 'lucide-react'
+import { compatible, dataValues, databaseNode, nextPosition, type FunctionNode, type Link } from '../src/function-project'
+import { nodeCatalog, nodeKinds, type NodeKind } from '../src/nodes'
+import type { Port } from '../src/node-kit'
+import { NodeSettings } from './node-settings'
 import { Button } from './ui/button'
 import { Card } from './ui/card'
-import { Input } from './ui/input'
-import { Label } from './ui/label'
-import { Switch } from './ui/switch'
 import { graphById, useStudio } from './state'
 
-type CanvasNode = FlowNode<{ label: string; kind: 'database' | 'data' | 'query' }, 'function'>
 const linkId = (link: Link) => `${link.source}:${link.target}:${link.input}`
+
+type CanvasNode = FlowNode<{ label: string; inputs: readonly Port[]; output: Port }, 'function'>
 
 function GraphNode({ data, selected }: NodeProps<CanvasNode>) {
   return <div className={selected ? 'flow-node selected' : 'flow-node'}>
-    {data.kind === 'query' && <>
-      <Handle id="database" type="target" position={Position.Top} style={{ left: '25%' }} title="Database" />
-      <Handle id="data" type="target" position={Position.Top} style={{ left: '75%' }} title="Values" />
-    </>}
+    {data.inputs.map((port, index) => <Handle key={port.id} id={port.id} type="target" position={Position.Top}
+      style={{ left: ((index + 1) / (data.inputs.length + 1)) * 100 + '%' }} title={port.label} />)}
     <strong>{data.label}</strong>
-    <small>{data.kind === 'query' ? 'Database · Values' : data.kind === 'database' ? 'Shared connection' : 'Values'}</small>
-    {data.kind !== 'query' && <Handle id={data.kind} type="source" position={Position.Bottom} title={data.kind} />}
+    <small>{data.inputs.length ? data.inputs.map(port => port.label).join(' · ') : data.output.label}</small>
+    <Handle id={data.output.id} type="source" position={Position.Bottom} title={data.output.label} />
   </div>
 }
 
 const nodeTypes = { function: GraphNode }
-
-function newField(fields: Field[]): Field {
-  let name = 'value'
-  for (let i = 2; fields.some(field => field.name === name); i++) name = `value${i}`
-  return { name, value: '' }
-}
-
-function DataEditor({ fields, update }: { fields: Field[]; update: (fields: Field[]) => void }) {
-  function editField(index: number, next: Partial<Field>) {
-    update(fields.map((field, i) => i === index ? { ...field, ...next } : field))
-  }
-  return <div className="data-editor">
-    {fields.map((field, index) => <div className="record-row" key={index}>
-      <Input aria-label={`Field ${index + 1} name`} value={field.name} onChange={event => editField(index, { name: event.target.value })} />
-      <select aria-label={`Field ${index + 1} type`} value={typeof field.value} onChange={event => {
-        const defaults: Record<string, Value> = { string: '', number: 0, boolean: false }
-        editField(index, { value: defaults[event.target.value] })
-      }}><option>string</option><option>number</option><option>boolean</option></select>
-      {typeof field.value === 'boolean' ? <Switch aria-label={`Field ${index + 1} value`} checked={field.value}
-        onCheckedChange={value => editField(index, { value })} />
-        : <Input aria-label={`Field ${index + 1} value`} type={typeof field.value === 'number' ? 'number' : 'text'}
-          value={field.value} onChange={event => editField(index, { value: event.target.type === 'number' ? Number(event.target.value) : event.target.value })} />}
-      <Button size="icon" variant="ghost" aria-label={`Remove field ${index + 1}`}
-        onClick={() => update(fields.filter((_, i) => i !== index))}><Trash2 /></Button>
-    </div>)}
-    <Button variant="outline" size="sm" disabled={fields.length >= 32} onClick={() => update([...fields, newField(fields)])}><Plus /> Add field</Button>
-  </div>
-}
 
 export function WorkflowView({ id, active }: { id: string; active: boolean }) {
   const { project, selected, trace, plan, busy, status, edit, select, run, open } = useStudio()
   const graph = graphById(project, id)
   const [flow, setFlow] = useState<ReactFlowInstance<CanvasNode> | null>(null)
   const wrapper = useRef<HTMLDivElement>(null)
+  const menu = useRef<HTMLDetailsElement>(null)
   const count = graph?.nodes.length ?? 0
   useEffect(() => {
     const element = wrapper.current
@@ -78,11 +50,13 @@ export function WorkflowView({ id, active }: { id: string; active: boolean }) {
   if (!graph) return null
   const node = graph.nodes.find(item => item.id === selected)
   const nodes: CanvasNode[] = [
-    { id: databaseNode, type: 'function', position: { x: -100, y: 0 }, data: { label: 'SQLite', kind: 'database' }, draggable: false, deletable: false },
-    ...graph.nodes.map(item => ({
-      id: item.id, type: 'function' as const, position: item.position, selected: item.id === selected, deletable: false,
-      data: { label: item.kind === 'data' ? 'Data' : 'Query', kind: item.kind },
-    })),
+    { id: databaseNode, type: 'function', position: { x: 0, y: 0 }, draggable: false, deletable: false,
+      data: { label: 'SQLite', inputs: [], output: { id: 'database', label: 'Shared connection', type: 'sqlite' } } },
+    ...graph.nodes.map(item => {
+      const definition = nodeCatalog[item.kind]
+      return { id: item.id, type: 'function' as const, position: item.position, selected: item.id === selected,
+        deletable: false, data: { label: definition.title, inputs: definition.inputs, output: definition.output } }
+    }),
   ]
   const edges = graph.links.map(link => ({ ...link, id: linkId(link), sourceHandle: link.input, targetHandle: link.input }))
   function update(change: (graph: NonNullable<ReturnType<typeof graphById>>) => void) {
@@ -93,18 +67,27 @@ export function WorkflowView({ id, active }: { id: string; active: boolean }) {
   }
   function valid(connection: Pick<Connection, 'source' | 'target'> & { targetHandle?: string | null }) {
     const source = graph?.nodes.find(item => item.id === connection.source)
-    return Boolean(!busy && graph?.nodes.some(item => item.id === connection.target && item.kind === 'query') &&
-      (connection.targetHandle === 'database' && connection.source === databaseNode ||
-        connection.targetHandle === 'data' && source?.kind === 'data'))
+    const target = graph?.nodes.find(item => item.id === connection.target)
+    return !busy && compatible(connection.source === databaseNode ? databaseNode : source, target, connection.targetHandle ?? '')
   }
-  function add(kind: FunctionNode['kind']) {
+  function add(kind: NodeKind) {
     const id = `node-${crypto.randomUUID()}`
     update(current => {
-      const position = { x: kind === 'data' ? 120 : 10, y: kind === 'data' ? 0 : 130 + 90 * current.nodes.filter(item => item.kind === 'query').length }
-      current.nodes.push(kind === 'data' ? { id, kind, position, fields: [{ name: 'name', value: 'Example' }] }
-        : { id, kind, position, sql: 'SELECT 1 AS ready' })
+      const position = nextPosition(current.nodes)
+      current.nodes.push({ id, kind, position, ...structuredClone(nodeCatalog[kind].defaults) } as FunctionNode)
     })
+    if (menu.current) menu.current.open = false
     select(id)
+  }
+
+  let sqlPreview = ''
+  if (node && nodeCatalog[node.kind].category === 'database') {
+    const input = graph.links.find(link => link.target === node.id && link.input === 'data')
+    const data = graph.nodes.find(item => item.id === input?.source)
+    try {
+      const result = nodeCatalog[node.kind].prepare(node, dataValues(data))
+      if ('sql' in result) sqlPreview = result.sql
+    } catch (error) { sqlPreview = error instanceof Error ? error.message : '' }
   }
   return <>
     <header className="page-heading"><div><h1>{id}</h1><p>Connect SQLite and optional Data values to each Query.</p></div>
@@ -115,10 +98,12 @@ export function WorkflowView({ id, active }: { id: string; active: boolean }) {
       </div>
     </header>
     <div className="workflow-grid">
-      <Card className="canvas-card"><div className="section-heading"><h2>Canvas</h2><div className="button-row">
-        <Button size="sm" variant="outline" disabled={busy || count >= 32} onClick={() => add('data')}><Plus /> Data</Button>
-        <Button size="sm" variant="outline" disabled={busy || count >= 32} onClick={() => add('query')}><Plus /> Query</Button>
-      </div></div>
+      <Card className="canvas-card"><div className="section-heading"><h2>Canvas</h2>
+        <details className="node-menu" ref={menu}><summary><Plus size={15} /> Add node <ChevronDown size={14} /></summary>
+          <div className="node-options">{nodeKinds.map(kind => <Button key={kind} size="sm" variant="ghost"
+            disabled={busy || count >= 32} onClick={() => add(kind)}>{nodeCatalog[kind].title}</Button>)}</div>
+        </details>
+      </div>
       <div className="graph" ref={wrapper} aria-label="Function graph">
         <ReactFlow<CanvasNode> nodes={nodes} edges={edges} onInit={setFlow} nodeTypes={nodeTypes}
           nodesDraggable={!busy} nodesConnectable={!busy} connectOnClick isValidConnection={valid}
@@ -146,19 +131,14 @@ export function WorkflowView({ id, active }: { id: string; active: boolean }) {
         </ReactFlow>
       </div></Card>
       <Card className="inspector">
-        <h2>{selected === databaseNode ? 'Global SQLite' : node?.kind === 'data' ? 'Data values' : node?.kind === 'query' ? 'SQL query' : 'Node settings'}</h2>
+        <h2>{selected === databaseNode ? 'Global SQLite' : node ? nodeCatalog[node.kind].title + ' settings' : 'Node settings'}</h2>
         {selected === databaseNode ? <Button variant="outline" onClick={() => open('globals')}><Database /> Open Globals</Button>
           : node ? <fieldset disabled={busy} className="field">
-            {node.kind === 'data' ? <DataEditor fields={node.fields} update={fields => update(graph => {
+            <NodeSettings controls={nodeCatalog[node.kind].controls} settings={node} update={(key, value) => update(graph => {
               const current = graph.nodes.find(item => item.id === node.id)
-              if (current?.kind === 'data') current.fields = fields
-            })} /> : <><Label htmlFor={`sql-${id}`}>SQL statement</Label>
-              <textarea id={`sql-${id}`} value={node.sql} rows={5} onChange={event => update(graph => {
-                const current = graph.nodes.find(item => item.id === node.id)
-                if (current?.kind === 'query') current.sql = event.target.value
-              })} />
-              <p>Use named values such as <code>$name</code> from a connected Data node.</p>
-            </>}
+              if (current) Object.assign(current, { [key]: value })
+            })} />
+            {sqlPreview && <details><summary>SQL preview</summary><pre>{sqlPreview}</pre></details>}
             <Button size="sm" variant="ghost" onClick={() => {
               update(graph => { graph.nodes = graph.nodes.filter(item => item.id !== node.id)
                 graph.links = graph.links.filter(link => link.source !== node.id && link.target !== node.id) })

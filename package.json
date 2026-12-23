@@ -10,6 +10,10 @@
     "./extensions": {
       "types": "./dist/extensions.d.ts",
       "default": "./dist/extensions.js"
+    },
+    "./nodes": {
+      "types": "./dist/node-kit.d.ts",
+      "default": "./dist/node-kit.js"
     }
   },
   "files": [

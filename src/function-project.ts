@@ -1,11 +1,13 @@
+import { identifier, isNodeKind, nodeCatalog, type NodeKind } from './nodes.js'
+import type { NodeField, NodeValue } from './node-kit.js'
+
 export const databaseNode = 'sqlite'
-export type Value = string | number | boolean
-export type Field = { name: string; value: Value }
+export type Value = NodeValue
+export type Field = NodeField
 type Point = { x: number; y: number }
-export type FunctionNode = (
-  | { id: string; kind: 'data'; fields: Field[] }
-  | { id: string; kind: 'query'; sql: string }
-) & { position: Point }
+export type FunctionNode = {
+  [K in NodeKind]: { id: string; kind: K; position: Point } & (typeof nodeCatalog)[K]['defaults']
+}[NodeKind]
 export type Link = { source: string; target: string; input: 'database' | 'data' }
 export type FunctionGraph = { id: string; nodes: FunctionNode[]; links: Link[] }
 export type Column = { name: string; type: 'TEXT' | 'INTEGER' | 'REAL' | 'BOOLEAN'; required: boolean }
@@ -23,9 +25,7 @@ export function createFunction(id: string): FunctionGraph {
 }
 
 export const functionName = /^[a-z][a-z0-9-]{0,62}$/
-const identifier = /^[A-Za-z][A-Za-z0-9_]{0,62}$/
 const columnTypes = ['TEXT', 'INTEGER', 'REAL', 'BOOLEAN']
-const sqlKinds = /^(SELECT|INSERT|UPDATE|DELETE)\b/i
 
 export function tableSql(table: Table) {
   if (!identifier.test(table.name) || table.name.toLowerCase().startsWith('sqlite_') || !table.columns.length ||
@@ -38,11 +38,10 @@ export function tableSql(table: Table) {
   ).join(',\n')}\n);`
 }
 
-function fieldNames(fields: Field[]) {
-  return fields.every(field => field && typeof field.name === 'string' && identifier.test(field.name) &&
-    (typeof field.value === 'string' && field.value.length <= 4096 ||
-      typeof field.value === 'number' && Number.isFinite(field.value) || typeof field.value === 'boolean')) &&
-    new Set(fields.map(field => field.name)).size === fields.length
+export function compatible(source: FunctionNode | 'sqlite' | undefined, target: FunctionNode | undefined, input: string) {
+  if (!target) return false
+  const type = source === 'sqlite' ? 'sqlite' : source && nodeCatalog[source.kind].output.type
+  return nodeCatalog[target.kind].inputs.some(port => port.id === input && port.type === type)
 }
 
 export function parseFunctionProject(body: string): FunctionProject {
@@ -71,17 +70,17 @@ export function parseFunctionProject(body: string): FunctionProject {
       if (!node || typeof node.id !== 'string' || !functionName.test(node.id) || nodeIds.has(node.id) ||
           !Number.isFinite(node.position?.x) || !Number.isFinite(node.position?.y)) throw new Error('Invalid function node.')
       nodeIds.add(node.id)
-      if (node.kind === 'data' && Array.isArray(node.fields) && node.fields.length <= 32 && fieldNames(node.fields)) continue
-      if (node.kind === 'query' && typeof node.sql === 'string' && node.sql.length <= 8192) continue
-      throw new Error('Use unique Data field names with string, number or boolean values, and valid Query settings.')
+      if (!isNodeKind(node.kind) || !nodeCatalog[node.kind].validate(node)) {
+        throw new Error(`${node.id}: invalid node settings.`)
+      }
     }
     const targets = new Set<string>()
     for (const link of graph.links) {
       const from = graph.nodes.find(node => node.id === link?.source)
       const to = graph.nodes.find(node => node.id === link?.target)
-      if (!link || to?.kind !== 'query' || targets.has(`${to.id}:${link.input}`) ||
-          !(link.input === 'database' && link.source === databaseNode || link.input === 'data' && from?.kind === 'data')) {
-        throw new Error('Connect SQLite to the Query database port and Data to the values port.')
+      if (!link || !to || targets.has(`${to.id}:${link.input}`) ||
+          !compatible(link.source === databaseNode ? databaseNode : from, to, link.input)) {
+        throw new Error('Connect SQLite to a Database port and Data to a Values port.')
       }
       targets.add(`${to.id}:${link.input}`)
     }
@@ -89,19 +88,42 @@ export function parseFunctionProject(body: string): FunctionProject {
   return project
 }
 
+export function dataValues(source: FunctionNode | undefined) {
+  if (!source) return {}
+  const result = nodeCatalog[source.kind].prepare(source)
+  if ('object' in result) return result.object
+  throw new Error(`${source.id}: expected a Data output.`)
+}
+
 export function executable(graph: FunctionGraph) {
-  const queries = graph.nodes.filter(node => node.kind === 'query')
-  if (!queries.length) throw new Error('Add a Query node before running the function.')
+  const queries = graph.nodes.filter(node => nodeCatalog[node.kind].category === 'database')
+  if (!queries.length) throw new Error('Add a database operation before running the function.')
   return queries.map(node => {
-    const sql = node.sql.trim()
-    if (!sqlKinds.test(sql)) throw new Error(`${node.id}: enter a SELECT, INSERT, UPDATE or DELETE statement.`)
-    if (!graph.links.some(link => link.target === node.id && link.input === 'database')) {
-      throw new Error(`${node.id}: connect the SQLite database port.`)
+    const definition = nodeCatalog[node.kind]
+    for (const port of definition.inputs) {
+      if (port.required && !graph.links.some(link => link.target === node.id && link.input === port.id)) {
+        throw new Error(port.id === 'database'
+          ? `${node.id}: connect the SQLite database port.` : `${node.id}: connect the Values port to a Data node.`)
+      }
     }
     const dataId = graph.links.find(link => link.target === node.id && link.input === 'data')?.source
     const data = graph.nodes.find(item => item.id === dataId)
-    return { id: node.id, sql, values: data?.kind === 'data'
-      ? Object.fromEntries(data.fields.map(field => [field.name, typeof field.value === 'boolean' ? Number(field.value) : field.value]))
-      : {} }
+    try {
+      const result = definition.prepare(node, dataValues(data))
+      if ('sql' in result) return {
+        id: node.id, sql: result.sql,
+        values: Object.fromEntries(Object.entries(result.values).map(([key, value]) => [key, typeof value === 'boolean' ? Number(value) : value])),
+      }
+    } catch (error) {
+      throw new Error(`${node.id}: ${error instanceof Error ? error.message : 'Invalid query settings.'}`)
+    }
+    throw new Error(`${node.id}: expected a database operation.`)
   })
+}
+
+export function nextPosition(nodes: FunctionNode[]) {
+  for (let slot = 0; ; slot++) {
+    const position = { x: (slot % 4) * 180, y: 130 + Math.floor(slot / 4) * 115 }
+    if (!nodes.some(node => Math.abs(node.position.x - position.x) < 155 && Math.abs(node.position.y - position.y) < 95)) return position
+  }
 }

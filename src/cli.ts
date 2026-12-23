@@ -10,8 +10,9 @@ import { functions } from './workflow.js'
 import { databaseProviders } from './database.js'
 import { testDatabase } from './database-test.js'
 import { functionFiles } from './function-files.js'
-import { executable, functionDefaults, functionProjectFile, parseFunctionProject, tableSql } from './function-project.js'
+import { dataValues, executable, functionDefaults, functionProjectFile, parseFunctionProject, tableSql } from './function-project.js'
 import { runQueries } from './sqlite-functions.js'
+import { nodeCatalog } from './nodes.js'
 import { apply, discover, installPlan, plan, read, safe } from './workspace.js'
 
 const defaultBlueprint = '.bragwave/blueprint.json'
@@ -158,8 +159,8 @@ async function main() {
           const dbPath = safe(root, project.path)
           if (!existsSync(dbPath)) throw new Error('Create a table or configure an existing SQLite file first.')
           const rows = runQueries(dbPath, queries, true)
-          const inputs = graph.nodes.filter(node => node.kind === 'data')
-            .map(node => ({ id: node.id, rows: [Object.fromEntries(node.fields.map(field => [field.name, field.value]))] }))
+          const inputs = graph.nodes.filter(node => nodeCatalog[node.kind].category === 'data')
+            .map(node => ({ id: node.id, rows: [dataValues(node)] }))
           return send(200, { traces: [{ id: 'sqlite', rows: [{ connected: true }] }, ...inputs, ...rows] })
         }
         const before = functionSource()

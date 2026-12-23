@@ -209,6 +209,35 @@ try {
     const blocked = await post('function-project/test', { body: JSON.stringify(missingDb), id: 'save-item' })
     assert.match((await blocked.json()).error, /connect the SQLite/)
     assert.equal((await post('function-project/table', { body: functionsBody })).status, 200)
+    const builtIn = structuredClone(functionProject)
+    const builder = builtIn.functions[0]
+    builder.nodes = [builder.nodes[0],
+      { id: 'add', kind: 'insert', position: { x: 0, y: 100 }, table: 'items', columns: 'name, score, active' },
+      { id: 'find', kind: 'select', position: { x: 0, y: 200 }, table: 'items', columns: 'name, score', column: 'active', parameter: 'active', limit: 5 },
+      { id: 'delete', kind: 'delete', position: { x: 0, y: 300 }, table: 'items', column: 'name', parameter: 'name' },
+    ]
+    builder.links = ['add', 'find', 'delete'].flatMap(target => [
+      { source: 'sqlite', target, input: 'database' }, { source: 'data', target, input: 'data' },
+    ])
+    const builtInTest = await post('function-project/test', { body: JSON.stringify(builtIn), id: 'save-item' })
+    assert.equal(builtInTest.status, 200)
+    const { traces: structured } = await builtInTest.json()
+    assert.deepEqual(structured.slice(2).map(step => step.id), ['add', 'find', 'delete'])
+    assert.deepEqual(structured[3].rows, [{ name: "O'Reilly", score: 4.5 }])
+    assert.deepEqual(structured[4].rows, [{ name: "O'Reilly", score: 4.5, active: 1 }])
+    const unsafeDelete = structuredClone(builtIn)
+    unsafeDelete.functions[0].nodes[3].column = ''
+    const rejectedDelete = await post('function-project/test', { body: JSON.stringify(unsafeDelete), id: 'save-item' })
+    assert.equal(rejectedDelete.status, 400)
+    assert.match((await rejectedDelete.json()).error, /Invalid SQL identifier/)
+    const filterMissing = structuredClone(builtIn)
+    filterMissing.functions[0].nodes[2].parameter = 'unbound'
+    const missingValue = await post('function-project/test', { body: JSON.stringify(filterMissing), id: 'save-item' })
+    assert.equal(missingValue.status, 400)
+    assert.match((await missingValue.json()).error, /field unbound/)
+    const builtInPlan = await (await post('function-project/plan', { body: JSON.stringify(builtIn), base: null, id: 'save-item' })).json()
+    assert.match(builtInPlan.changes.find(change => change.path.endsWith('/save-item.ts')).after, /DELETE FROM/)
+
     const rehearsal = await (await post('function-project/test', { body: functionsBody, id: 'save-item' })).json()
     assert.deepEqual(rehearsal.traces.map(step => step.id), ['sqlite', 'data', 'insert'])
     assert.deepEqual(rehearsal.traces.at(-1).rows, [{ name: "O'Reilly", score: 4.5, active: 1 }])

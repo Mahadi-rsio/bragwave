@@ -91,3 +91,9 @@ Next acceptance test — install a real local Better Auth session and PostgreSQL
 - Direct Node SQLite checks verified bind parameters, single-statement enforcement, Test rollback, and normal commit. Headless Chromium on a phone-sized viewport created a table, opened a function tab, wired SQLite, tested a query, and applied a generated TypeScript file.
 - No remote writes or external migrations. The next acceptance test is creating and running a data-bound function on a physical phone.
 - `TMPDIR=/workspace/scratch pnpm test` passed on Node.js 24.22.3 and Next.js 16.5.3. The packed fixture verified two generated functions share one SQLite helper, committed a row through the generated Next.js fixture after Studio removal, and read it through the second function.
+
+## Node definition pipeline
+
+- Baseline `03c863c`. Bundled nodes declare controls, input and output ports, validation, and build behavior through `defineNode`. A shared settings panel renders the controls below the canvas. Add node lists Data, SQL Query, Select, Insert, and Delete. Initial positions use available grid slots.
+- The packed integration suite passed with structured insert, select, and guarded delete tested against SQLite through Studio, including missing values and invalid delete conditions. Headless Chromium on a phone viewport verified the dropdown, Select settings controls, database connection, Test, and TypeScript generation.
+- `pnpm build` passed after unifying Data output handling, and a focused compile check verified that boolean values bind correctly in the shared pipeline. No remote writes. The next acceptance test is registering an additional bundled node without changing Studio's settings renderer.
