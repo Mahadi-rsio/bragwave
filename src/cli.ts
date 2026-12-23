@@ -102,9 +102,9 @@ async function main() {
         })
         return res.end(asset('../studio/index.html').replace('__TOKEN__', token))
       }
-      if (req.method === 'GET' && (['/editor.js', '/editor.css', '/studio.css'].includes(req.url ?? ''))) {
+      if (req.method === 'GET' && (['/editor.js', '/editor.css'].includes(req.url ?? ''))) {
         res.writeHead(200, { 'Content-Type': req.url?.endsWith('.js') ? 'text/javascript' : 'text/css' })
-        return res.end(asset(req.url === '/studio.css' ? '../studio/studio.css' : './' + req.url!.slice(1)))
+        return res.end(asset('./' + req.url!.slice(1)))
       }
       if (req.method === 'GET' && req.url === '/api/blueprint') {
         return send(200, { body: source(), graph: studioBlueprint(parseBlueprint(source())), plugins, databaseProviders, extensionCatalog, functions, project: root, client: `${app === 'app' ? 'lib' : 'src/lib'}/bragwave/client.ts` })

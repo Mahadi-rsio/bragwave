@@ -58,3 +58,20 @@ Next acceptance test — install a real local Better Auth session and PostgreSQL
 - Headless Chromium verified schema settings save, mouse and touch wiring, draft reload, and code preview. Studio also rejects stale on-disk blueprints during preview and apply.
 - PostgreSQL schema introspection, Drizzle generation, migrations, and third-party extension installation are outside this release. No external services or remote writes were performed.
 - `TMPDIR=/workspace/scratch pnpm test` passed on Node.js 24.22.3 and Next.js 16.5.3. The packed fixture exercised legacy migration, invalid bindings and edges, coordinate-only diffs, the generated typed client, input limits, and Next.js runtime after Studio removal. The existing SQLite/Neon build regression checks also passed. The next acceptance test is using one PostgreSQL table model in both Insert Row and Find Row workflows.
+
+## Mobile canvas interaction
+
+- Baseline `79cd8b2`. Node selection previously switched mobile layouts to Functions, which hid the graph. Selection now keeps the Canvas active and places the inspector directly below it on phones. The mobile tabs stay accessible while scrolling.
+- An empty canvas offers a connected Text Transform starter. It reuses an existing Text Schema when available. The case operation can be switched in place, preserving the node ID and edges.
+- A headless Chromium check at 412 CSS pixels used touch press and release to select a node. It verified that the canvas retained all four nodes, confirmed the inspector stayed on Canvas, switched case without changing the three edges, generated a preview, and reloaded the saved draft.
+- No remote writes. Next mobile acceptance test is a physical-device session that edits an existing schema binding and applies the resulting preview.
+- A second mobile Chromium check covered adding nodes in the Functions tab, returning to Canvas, and dragging all three edges. Canvas refits after React Flow measures a resized or newly visible viewport.
+- `TMPDIR=/workspace/scratch pnpm test` passed with the viewport fix in place.
+
+## Studio dashboard and extension tabs
+
+- Baseline `79cd8b2`, including the local mobile canvas fix. Rebuilt the editor with strict TypeScript, React 19.3.1, shadcn/ui registry components, Tailwind CSS 4.3.5, and Zustand 5.1.1. React Flow remains the workflow canvas.
+- Workflow, Extensions, and Changes have separate dashboard views. The catalog lists Text Schema and Database Connector. Each opens in its own editor tab and saves its configuration explicitly. Database Check and Database Notes remain standalone server functions. Generated blueprint and runtime formats are unchanged.
+- `TMPDIR=/workspace/scratch pnpm test` passed for the packed CLI, the two database adapter builds, and the generated Next.js endpoints. The TypeScript and asset build also passed after the final tab and field-renderer adjustments.
+- No remote writes or live database operations. Next UI acceptance test is review and apply from a real phone using an existing workspace.
+- Headless Chromium at desktop and phone widths verified the extension catalog, opening independent tabs, settings retained across tabs, saving the database and schema draft, node selection without hiding the canvas, preview, and draft reload. `pnpm install --frozen-lockfile` passed.

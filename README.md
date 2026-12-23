@@ -24,11 +24,15 @@ npx bragwave init
 npx bragwave dev
 ```
 
-Open the exact loopback URL printed by Studio.
+Open the exact loopback URL printed by Studio. The dashboard has three areas.
 
-1. In **Extension Manager**, click **Add Text Schema**. Keep the input field named `text`, set its maximum length, and click **Save settings**. **Preview schema** shows the Zod code before saving.
-2. In **Functions**, add **Text input**, **Validate Text**, **Uppercase** or **Lowercase**, and **JSON response**. In **Validate Text settings**, choose the saved schema output.
-3. In **Canvas**, connect the four nodes in that order. Use **Generate Code → Preview changes → Apply** to write the route, schema, and client. On a phone, use the Extensions, Functions, and Canvas tabs to move between panels.
+- **Workflow** contains the React Flow canvas and Functions. On an empty canvas, **Start with Text Transform** adds a complete example. Select a node to edit its settings. On a phone, its settings appear below the graph.
+- **Extensions** lists the available bundled extensions. Select **Text Schema** or **Database Connector** to open its own editor tab. Opening an extension does not configure it until you save its settings.
+- **Changes** previews generated code and dependencies. From Workflow, click **Review changes**, then **Apply**.
+
+To build the text workflow manually, configure a **Text Schema** in its extension tab. Add and connect **Text input → Validate Text → Uppercase or Lowercase → JSON response** in Workflow, then select the configured schema in **Validate Text** settings.
+
+The Studio interface uses TypeScript, React, shadcn/ui, Tailwind CSS, React Flow, and Zustand. Its compiled JavaScript and CSS are included in the CLI package.
 
 - **Health Check** generates `GET /api/bragwave/health` and the typed `api.health.check()` client.
 - **Text Stats** generates `POST /api/bragwave/text-stats` and the typed `api.textStats.analyze({ text })` client.
@@ -56,7 +60,7 @@ Import the TypeScript contract with `import type { ExtensionManifest } from '@br
 
 ## Shared Database Connector
 
-Open **Existing integrations**, select **Database Connector**, and choose a provider before applying. Select **Database Check** or **Database Notes** to see how separate plugins use the same connector. Both operations use the same server-only module and exported `query` function. The connector emits no public API.
+Open **Extensions → Database Connector**. Choose a provider in its editor tab and click **Save configuration**. Use **Workflow → Standalone functions** to add **Database Check** or **Database Notes**, then review and apply the changes. Both operations use the same server-only module and exported `query` function. The connector emits no public API.
 
 | Provider | Set in the Next.js server environment |
 | --- | --- |

@@ -7,29 +7,44 @@
     "bragwave": "dist/cli.js"
   },
   "exports": {
-    "./extensions": { "types": "./dist/extensions.d.ts", "default": "./dist/extensions.js" }
+    "./extensions": {
+      "types": "./dist/extensions.d.ts",
+      "default": "./dist/extensions.js"
+    }
   },
   "files": [
     "dist",
     "fixtures",
     "templates",
-    "studio"
+    "studio/index.html"
   ],
   "engines": {
     "node": ">=22"
   },
   "packageManager": "pnpm@11.25.0",
   "scripts": {
-    "build": "tsc && esbuild studio/studio.js --bundle --format=esm --minify --outfile=dist/editor.js",
+    "build": "tsc && tsc -p studio/tsconfig.json && esbuild studio/main.tsx --bundle --format=esm --minify --outfile=dist/editor.js && tailwindcss -i studio/theme.css -o dist/editor.css --minify",
     "prepack": "npm run build",
     "test": "npm run build && node tests/packed.mjs"
   },
   "devDependencies": {
+    "@radix-ui/react-label": "^2.1.21",
+    "@radix-ui/react-slot": "1.5.4",
+    "@radix-ui/react-switch": "^1.4.6",
+    "@tailwindcss/cli": "4.3.5",
     "@types/node": "22.19.15",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
     "@xyflow/react": "^12.12.1",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
     "esbuild": "0.28.2",
+    "lucide-react": "^1.95.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "typescript": "5.9.3"
+    "tailwind-merge": "^3.7.3",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3",
+    "zustand": "5.1.1"
   }
 }
