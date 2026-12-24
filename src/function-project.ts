@@ -1,7 +1,7 @@
 import { identifier, isNodeKind, nodeCatalog, type NodeKind } from './nodes.js'
 import type { NodeField, NodeValue, NodeValues, Port } from './node-kit.js'
 
-export const databaseNode = 'sqlite'
+export const databaseNode = 'postgres'
 export type Value = NodeValue
 export type Field = NodeField
 type Point = { x: number; y: number }
@@ -12,11 +12,11 @@ export type Link = { source: string; target: string; input: 'database' | 'data' 
 export type FunctionGraph = { id: string; nodes: FunctionNode[]; links: Link[] }
 export type Column = { name: string; type: 'TEXT' | 'INTEGER' | 'REAL' | 'BOOLEAN'; required: boolean }
 export type Table = { name: string; columns: Column[] }
-export type FunctionProject = { version: 1; path: string; functions: FunctionGraph[]; table: Table }
+export type FunctionProject = { version: 2; functions: FunctionGraph[]; table: Table }
 
 export const functionProjectFile = '.bragwave/functions.json'
 export const functionDefaults: FunctionProject = {
-  version: 1, path: '.bragwave/studio.sqlite', functions: [],
+  version: 2, functions: [],
   table: { name: 'items', columns: [{ name: 'name', type: 'TEXT', required: true }] },
 }
 
@@ -28,30 +28,32 @@ export const functionName = /^[a-z][a-z0-9-]{0,62}$/
 const columnTypes = ['TEXT', 'INTEGER', 'REAL', 'BOOLEAN']
 
 export function tableSql(table: Table) {
-  if (!identifier.test(table.name) || table.name.toLowerCase().startsWith('sqlite_') || !table.columns.length ||
+  if (!identifier.test(table.name) || table.name.toLowerCase().startsWith('pg_') || !table.columns.length ||
       table.columns.length > 32 || new Set(table.columns.map(column => column.name.toLowerCase())).size !== table.columns.length ||
       table.columns.some(column => !identifier.test(column.name) || !columnTypes.includes(column.type) || typeof column.required !== 'boolean')) {
     throw new Error('Enter a table name and up to 32 unique column names using letters, digits and underscores.')
   }
   return `CREATE TABLE IF NOT EXISTS "${table.name}" (\n${table.columns.map(column =>
-    `  "${column.name}" ${column.type === 'BOOLEAN' ? 'INTEGER' : column.type}${column.required ? ' NOT NULL' : ''}${column.type === 'BOOLEAN' ? ` CHECK ("${column.name}" IN (0, 1))` : ''}`,
+    `  "${column.name}" ${column.type}${column.required ? ' NOT NULL' : ''}`,
   ).join(',\n')}\n);`
 }
 
-export function compatible(source: FunctionNode | 'sqlite' | undefined, target: FunctionNode | undefined, input: string) {
-  if (!target || !source || (source !== 'sqlite' && source.id === target.id)) return false
-  const type = source === 'sqlite' ? 'sqlite' : source && nodeCatalog[source.kind].output.type
+export function compatible(source: FunctionNode | 'postgres' | undefined, target: FunctionNode | undefined, input: string) {
+  if (!target || !source || (source !== 'postgres' && source.id === target.id)) return false
+  const type = source === 'postgres' ? 'postgres' : source && nodeCatalog[source.kind].output.type
   const inputs: readonly Port[] = nodeCatalog[target.kind].inputs
   return inputs.some(port => port.id === input && (port.type === type || port.accepts?.includes(type)))
 }
 
 export function parseFunctionProject(body: string): FunctionProject {
   if (Buffer.byteLength(body) > 64 * 1024) throw new Error('Keep the function project below 64 KiB.')
-  const project = JSON.parse(body) as FunctionProject
-  if (project?.version !== 1 || typeof project.path !== 'string' || !/\.sqlite[3]?$/.test(project.path) ||
-      project.path.split('/').some(part => !/^[A-Za-z0-9_.-]+$/.test(part) || part === '..' || part === '.')) {
-    throw new Error('Use a project-relative SQLite file path such as .bragwave/studio.sqlite.')
+  const source = JSON.parse(body)
+  const legacy = source?.version === 1
+  if ((!legacy && source?.version !== 2) || Object.keys(source).some(key =>
+    !['version', 'functions', 'table'].includes(key) && !(legacy && key === 'path'))) {
+    throw new Error('Use a version 2 function project with server-side DATABASE_URL configuration.')
   }
+  const project: FunctionProject = { version: 2, functions: source.functions, table: source.table }
   if (!Array.isArray(project.functions) || project.functions.length > 32 || !Array.isArray(project.table?.columns) ||
       typeof project.table.name !== 'string') throw new Error('Invalid function project.')
   for (const column of project.table.columns) {
@@ -78,11 +80,12 @@ export function parseFunctionProject(body: string): FunctionProject {
     }
     const targets = new Set<string>()
     for (const link of graph.links) {
+      if (legacy && link?.source === 'sqlite') link.source = databaseNode
       const from = graph.nodes.find(node => node.id === link?.source)
       const to = graph.nodes.find(node => node.id === link?.target)
       if (!link || !to || targets.has(`${to.id}:${link.input}`) ||
           !compatible(link.source === databaseNode ? databaseNode : from, to, link.input)) {
-        throw new Error('Connect SQLite to Database, object values to Values, or rows and objects to JSON Input.')
+        throw new Error('Connect PostgreSQL to Database, object values to Values, or rows and objects to JSON Input.')
       }
       targets.add(`${to.id}:${link.input}`)
     }
@@ -123,7 +126,7 @@ export function executable(graph: FunctionGraph): Step[] {
     for (const port of definition.inputs) {
       if (port.required && !graph.links.some(link => link.target === node.id && link.input === port.id)) {
         throw new Error(port.id === 'database'
-          ? `${node.id}: connect the SQLite database port.` : `${node.id}: connect the Values port to a Data or JSON node.`)
+          ? `${node.id}: connect the PostgreSQL database port.` : `${node.id}: connect the Values port to a Data or JSON node.`)
       }
     }
     const source = graph.links.find(link => link.target === node.id && link.input === 'data')?.source

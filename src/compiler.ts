@@ -39,9 +39,9 @@ export function parseBlueprint(source: string): Blueprint {
     throw new Error('BLUEPRINT_DATABASE: store only the provider in the blueprint')
   }
   if (selected.includes('database')) {
-    const provider = database ? (database as { provider?: unknown }).provider : 'sqlite'
+    const provider = database ? (database as { provider?: unknown }).provider : 'postgres'
     if (typeof provider !== 'string' || !Object.hasOwn(databaseProviders, provider)) {
-      throw new Error('BLUEPRINT_DATABASE: choose sqlite or neon')
+      throw new Error('BLUEPRINT_DATABASE: choose postgres, sqlite or neon')
     }
     result.database = { provider: provider as DatabaseProvider }
   }

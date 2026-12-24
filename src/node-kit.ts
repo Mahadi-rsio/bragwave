@@ -13,7 +13,7 @@ export type Control = {
   | { type: 'switch' | 'checkbox' | 'fields' }
 )
 
-export type PortType = 'sqlite' | 'object' | 'rows'
+export type PortType = 'postgres' | 'object' | 'rows'
 export type Port = { id: string; label: string; type: PortType; accepts?: readonly PortType[]; required?: boolean }
 
 type Configuration<T extends object> = {

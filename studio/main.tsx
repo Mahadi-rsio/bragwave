@@ -36,20 +36,28 @@ function Functions() {
 }
 
 function Globals() {
-  const { project, edit, run, busy, status, open } = useStudio()
+  const { project, connect, busy, status, open } = useStudio()
+  const [url, setUrl] = useState('')
+  async function save() {
+    if (await connect(url.trim(), true)) setUrl('')
+  }
   if (!project) return null
   return <>
-    <header className="page-heading"><div><h1>Global nodes</h1><p>Every function uses the same SQLite resource.</p></div></header>
+    <header className="page-heading"><div><h1>Global nodes</h1><p>Every function uses the same PostgreSQL resource.</p></div></header>
     <Card className="settings-card">
-      <h2>SQLite Database</h2>
-      <form onSubmit={event => { event.preventDefault(); void run('save') }}>
-        <div className="field"><Label htmlFor="sqlite-path">Database file</Label>
-          <Input id="sqlite-path" value={project.path} onChange={event => edit(value => { value.path = event.target.value })} required disabled={busy} />
-          <p>Use a path relative to the Next.js project.</p>
-        </div>
-        <div className="button-row"><Button type="submit" disabled={busy}>Save configuration</Button>
-          <Button variant="outline" type="button" onClick={() => open('db-table')}>Open DB Table</Button></div>
-      </form>
+      <h2>PostgreSQL or Neon</h2>
+      <div className="field">
+        <Label htmlFor="database-url">Database URL</Label>
+        <Input id="database-url" type="password" autoComplete="off" spellCheck={false}
+          placeholder="postgresql://user:password@host/database?sslmode=require"
+          disabled={busy} value={url} onChange={event => setUrl(event.target.value)} />
+        <p>Leave this blank to test the current connection. Saving replaces DATABASE_URL in .env.local for all functions.</p>
+      </div>
+      <div className="button-row">
+        <Button disabled={busy || !url.trim()} onClick={() => void save()}>Save connection</Button>
+        <Button variant="outline" disabled={busy} onClick={() => void connect(url.trim(), false)}>Test connection</Button>
+        <Button variant="outline" onClick={() => open('db-table')}>Open DB Table</Button>
+      </div>
       {status && <p role="status">{status}</p>}
     </Card>
   </>
@@ -71,7 +79,7 @@ function Tables() {
   let validPreview = false
   try { validPreview = Boolean(preview && tableSql(project.table) === preview) } catch {}
   return <>
-    <header className="page-heading"><div><h1>DB Table</h1><p>Define a table in the shared SQLite database.</p></div></header>
+    <header className="page-heading"><div><h1>DB Table</h1><p>Define a table in the shared PostgreSQL database.</p></div></header>
     <Card className="settings-card">
       <fieldset className="field" disabled={busy}>
         <Label htmlFor="table-name">Table name</Label>

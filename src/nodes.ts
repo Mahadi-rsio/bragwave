@@ -3,7 +3,7 @@ import { defineNode, type NodeField, type NodeValues, type Port } from './node-k
 export const identifier = /^[A-Za-z][A-Za-z0-9_]{0,62}$/
 const sqlKinds = /^(SELECT|INSERT|UPDATE|DELETE)\b/i
 const databaseInputs = [
-  { id: 'database', label: 'Database', type: 'sqlite', required: true },
+  { id: 'database', label: 'Database', type: 'postgres', required: true },
   { id: 'data', label: 'Values', type: 'object' },
 ] as const satisfies readonly Port[]
 const rows = { id: 'rows', label: 'Rows', type: 'rows' } as const
@@ -100,7 +100,7 @@ export const nodeCatalog = {
   }),
   query: defineNode<QuerySettings>({
     title: 'SQL Query', category: 'database', inputs: databaseInputs, output: rows,
-    controls: [{ id: 'sql', type: 'textarea', label: 'SQL statement', help: 'Use named values such as $name from a connected Data or JSON node.' }],
+    controls: [{ id: 'sql', type: 'textarea', label: 'SQL statement', help: 'Use PostgreSQL and named values such as $name from a connected Data or JSON node. Cast values with ::text or ::jsonb when needed.' }],
     defaults: { sql: 'SELECT 1 AS ready' },
     validate(settings): settings is QuerySettings {
       const sql = record(settings).sql

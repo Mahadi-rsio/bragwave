@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { createFunction, functionName, type FunctionGraph, type FunctionProject } from '../src/function-project'
-import type { Trace } from '../src/sqlite-functions'
+import type { Trace } from '../src/postgres-functions'
 
 type Tab = 'functions' | 'globals' | 'db-table' | `function:${string}`
 type Change = { path: string; before: string | null; after: string | null }
@@ -22,12 +22,13 @@ type Studio = {
   select: (id: string) => void
   edit: (update: (project: FunctionProject) => void) => void
   create: (id: string) => boolean
-  run: (action: 'save' | 'test' | 'table' | 'plan' | 'apply', id?: string) => Promise<void>
+  connect: (url: string, save: boolean) => Promise<boolean>
+  run: (action: 'save' | 'test' | 'run' | 'table' | 'plan' | 'apply', id?: string) => Promise<void>
 }
 
 async function request<T>(action?: string, payload?: object): Promise<T> {
   const token = document.querySelector<HTMLMetaElement>('meta[name=studio-token]')?.content ?? ''
-  const response = await fetch('/api/function-project' + (action ? '/' + action : ''), payload ? {
+  const response = await fetch('/api/' + (action ?? 'function-project'), payload ? {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Studio-Token': token },
     body: JSON.stringify(payload),
   } : undefined)
@@ -75,6 +76,20 @@ export const useStudio = create<Studio>((set, get) => ({
     state.open(`function:${id}`)
     return true
   },
+  async connect(url, save) {
+    if (get().busy) return false
+    set({ busy: true, status: '', trace: null })
+    try {
+      await request(save ? 'database/save' : 'database/test', { provider: 'postgres', url: url || undefined })
+      set({ status: save
+        ? 'Connected and saved DATABASE_URL in .env.local. Restart Next.js to use the new connection.'
+        : 'Connected to PostgreSQL.' })
+      return true
+    } catch (error) {
+      set({ status: error instanceof Error ? error.message : 'Studio request failed.' })
+      return false
+    } finally { set({ busy: false }) }
+  },
   async run(action, id) {
     const { project, base, plan, busy, current } = get()
     if (!project || busy) return
@@ -82,15 +97,21 @@ export const useStudio = create<Studio>((set, get) => ({
     set({ busy: true, status: '', trace: null, plan: action === 'apply' ? plan : null })
     try {
       const result = await request<{ applied?: number; traces?: Trace[]; changes?: Change[]; approval?: string; install?: string[] }>(
-        action, { body, base, id, approval: plan?.approval },
+        'function-project/' + action, { body, base, id, approval: plan?.approval },
       )
       if (action === 'apply' || action === 'save') set({ base: body })
       if (get().current !== current) return
       if (action === 'plan' && result.changes && result.approval) {
         set({ plan: { changes: result.changes, approval: result.approval, install: result.install },
           status: result.changes.length || result.install?.length ? '' : 'No generated changes.' })
-      } else if (action === 'test') {
-        set({ trace: result.traces ?? [], status: 'Test complete. Changes were rolled back.' })
+      } else if (action === 'test' || action === 'run') {
+        const trace = result.traces ?? []
+        const label = action === 'test' ? 'Test' : 'Run'
+        const failed = trace.some(step => step.error)
+        const transaction = failed || action === 'test' ? 'rolled back' : 'committed'
+        const status = `${label} ${failed ? 'failed' : 'complete'}.` +
+          (trace.some(step => step.id === 'postgres') ? ` PostgreSQL transaction ${transaction}.` : '')
+        set({ trace, status })
       } else {
         set({ plan: null, status: action === 'table' ? 'Table is ready.' : action === 'apply' ? 'TypeScript files generated.' : 'Workspace saved.' })
       }

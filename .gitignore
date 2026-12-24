@@ -9,3 +9,5 @@ examples/photovault/app/api/photos/upload/
 examples/photovault/lib/bragwave/client.ts
 examples/photovault/lib/bragwave/server/generated/
 next-env.d.ts
+.env.local
+.env.*.local

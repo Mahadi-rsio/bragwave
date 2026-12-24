@@ -51,7 +51,7 @@ export function WorkflowView({ id, active }: { id: string; active: boolean }) {
   const node = graph.nodes.find(item => item.id === selected)
   const nodes: CanvasNode[] = [
     { id: databaseNode, type: 'function', position: { x: 0, y: 0 }, draggable: false, deletable: false,
-      data: { label: 'SQLite', inputs: [], output: { id: 'database', label: 'Shared connection', type: 'sqlite' } } },
+      data: { label: 'PostgreSQL', inputs: [], output: { id: 'database', label: 'Shared connection', type: 'postgres' } } },
     ...graph.nodes.map(item => {
       const definition = nodeCatalog[item.kind]
       return { id: item.id, type: 'function' as const, position: item.position, selected: item.id === selected,
@@ -94,11 +94,12 @@ export function WorkflowView({ id, active }: { id: string; active: boolean }) {
     } catch (error) { sqlPreview = error instanceof Error ? error.message : '' }
   }
   return <>
-    <header className="page-heading"><div><h1>{id}</h1><p>Connect values and query results to JSON, and SQLite to database operations.</p></div>
+    <header className="page-heading"><div><h1>{id}</h1><p>Test rolls back writes. Run &amp; save commits changes to PostgreSQL.</p></div>
       <div className="button-row">
         <Button disabled={busy} variant="outline" onClick={() => void run('save')}>Save</Button>
         <Button disabled={busy} variant="outline" onClick={() => void run('test', id)}><Play /> Test</Button>
-        <Button disabled={busy} onClick={() => void run('plan', id)}>Generate TypeScript</Button>
+        <Button disabled={busy} onClick={() => void run('run', id)}><Play /> Run &amp; save</Button>
+        <Button disabled={busy} variant="outline" onClick={() => void run('plan', id)}>Generate TypeScript</Button>
       </div>
     </header>
     <div className="workflow-grid">
@@ -135,7 +136,7 @@ export function WorkflowView({ id, active }: { id: string; active: boolean }) {
         </ReactFlow>
       </div></Card>
       <Card className="inspector">
-        <h2>{selected === databaseNode ? 'Global SQLite' : node ? nodeCatalog[node.kind].title + ' settings' : 'Node settings'}</h2>
+        <h2>{selected === databaseNode ? 'Global PostgreSQL' : node ? nodeCatalog[node.kind].title + ' settings' : 'Node settings'}</h2>
         {selected === databaseNode ? <Button variant="outline" onClick={() => open('globals')}><Database /> Open Globals</Button>
           : node ? <fieldset disabled={busy} className="field">
             <NodeSettings controls={nodeCatalog[node.kind].controls} settings={node} update={(key, value) => update(graph => {

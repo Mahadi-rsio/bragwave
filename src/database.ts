@@ -1,4 +1,5 @@
 export const databaseProviders = {
+  postgres: { title: 'PostgreSQL', environment: 'DATABASE_URL', dependencies: { postgres: '4.3.0' } },
   sqlite: { title: 'SQLite', environment: 'BRAGWAVE_SQLITE_PATH', dependencies: {} },
   neon: { title: 'Neon PostgreSQL', environment: 'DATABASE_URL', dependencies: { '@neondatabase/serverless': '1.2.2' } },
 } as const

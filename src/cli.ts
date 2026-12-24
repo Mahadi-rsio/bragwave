@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { dirname, posix } from 'node:path'
+import { posix } from 'node:path'
 import { parseArgs } from 'node:util'
 import { compile, dependenciesFor, parseBlueprint, plugins, preset, studioBlueprint, validate } from './compiler.js'
 import { extensionCatalog } from './extensions.js'
 import { functions } from './workflow.js'
 import { databaseProviders } from './database.js'
-import { testDatabase } from './database-test.js'
+import { saveDatabase, serverEnvironment, testDatabase } from './database-test.js'
 import { functionFiles } from './function-files.js'
 import { executable, functionDefaults, functionProjectFile, parseFunctionProject, tableSql } from './function-project.js'
-import { runWorkflow } from './sqlite-functions.js'
+import { executeDatabase, runWorkflow } from './postgres-functions.js'
 import { apply, discover, installPlan, plan, read, safe } from './workspace.js'
 
 const defaultBlueprint = '.bragwave/blueprint.json'
@@ -122,8 +122,8 @@ async function main() {
         const body = functionSource()
         return send(200, { body, project: root, graph: body ? parseFunctionProject(body) : functionDefaults })
       }
-      const functionAction = req.url?.match(/^\/api\/function-project\/(save|plan|apply|test|table)$/)?.[1]
-      if (req.method !== 'POST' || !functionAction && !['/api/plan', '/api/apply', '/api/database/test'].includes(req.url ?? '')) return send(404, {})
+      const functionAction = req.url?.match(/^\/api\/function-project\/(save|plan|apply|test|run|table)$/)?.[1]
+      if (req.method !== 'POST' || !functionAction && !['/api/plan', '/api/apply', '/api/database/test', '/api/database/save'].includes(req.url ?? '')) return send(404, {})
       if (req.headers.origin !== `http://${host}` || req.headers['x-studio-token'] !== token) return send(403, {})
       let total = 0
       const chunks: Buffer[] = []
@@ -135,10 +135,15 @@ async function main() {
         }
         chunks.push(chunk)
       }
-      const { body, approval, base, provider, id } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      const { body, approval, base, provider, id, url } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      if (req.url === '/api/database/save') {
+        await saveDatabase(root, url)
+        return send(200, { saved: true })
+      }
       if (req.url === '/api/database/test') {
-        if (provider !== 'sqlite' && provider !== 'neon') return send(400, { error: 'Choose a database provider first.' })
-        await testDatabase(root, provider)
+        if (provider !== 'postgres' && provider !== 'sqlite' && provider !== 'neon') return send(400, { error: 'Choose a database provider first.' })
+        if (provider === 'sqlite' && url !== undefined) return send(400, { error: 'Choose PostgreSQL or Neon for a connection URL.' })
+        await testDatabase(root, provider, url)
         return send(200, { connected: true })
       }
       if (typeof body !== 'string') return send(400, { error: 'A blueprint is required.' })
@@ -146,25 +151,20 @@ async function main() {
         const project = parseFunctionProject(body)
         if (functionAction === 'table') {
           const sql = tableSql(project.table)
-          const dbPath = safe(root, project.path)
-          mkdirSync(dirname(dbPath), { recursive: true })
-          const { DatabaseSync } = await import('node:sqlite')
-          const db = new DatabaseSync(dbPath)
-          try { db.exec(sql) } finally { db.close() }
+          await executeDatabase(serverEnvironment(root, 'DATABASE_URL'), sql)
           return send(200, { created: true })
         }
-        if (functionAction === 'test') {
+        if (functionAction === 'test' || functionAction === 'run') {
           const graph = project.functions.find(graph => graph.id === id)
           if (!graph) throw new Error('Choose a function first.')
           const steps = executable(graph)
-          const dbPath = safe(root, project.path)
           const database = steps.some(step => step.kind === 'query')
-          if (database && !existsSync(dbPath)) throw new Error('Create a table or configure an existing SQLite file first.')
-          const traces = runWorkflow(dbPath, true, database, ({ data, json, query }) => {
+          const url = database ? serverEnvironment(root, 'DATABASE_URL') : undefined
+          const traces = await runWorkflow(url, functionAction, database, async ({ data, json, query }) => {
             const outputs = new Map<string, Record<string, unknown> | Record<string, unknown>[]>()
             for (const step of steps) {
               const input = step.source ? outputs.get(step.source) : undefined
-              const output = step.kind === 'query' ? query(step.id, step.sql, input)
+              const output = step.kind === 'query' ? await query(step.id, step.sql, input)
                 : step.kind === 'json' ? json(step.id, input, step.values) : data(step.id, step.values)
               outputs.set(step.id, output)
             }
@@ -184,8 +184,10 @@ async function main() {
         const prefix = posix.join(posix.dirname(app), 'lib/bragwave/functions') + '/'
         const existing: Record<string, string> = JSON.parse(read(root, functionManifest) ?? '{}')
         const retained = new Set(Object.keys(existing).filter(path => path.startsWith(prefix) && !files.has(path)))
-        const fullPlan = [...changes, ...plan(root, files, retained, prefix, functionManifest)]
-        const dependencyPlan = installPlan(root, { 'drizzle-orm': '1.0.0-rc.6' })
+        const oldHelper = prefix + '_sqlite.ts'
+        if (![...retained].some(path => path !== oldHelper)) retained.delete(oldHelper)
+        const fullPlan = [...changes, ...plan(root, files, retained, prefix, functionManifest, oldHelper)]
+        const dependencyPlan = installPlan(root, { 'drizzle-orm': '1.0.0-rc.6', ...databaseProviders.postgres.dependencies })
         const approvalHash = fingerprint({ fullPlan, dependencyPlan })
         if (functionAction === 'plan') return send(200, { changes: fullPlan, install: dependencyPlan?.packages ?? [], approval: approvalHash })
         if (approval !== approvalHash) return send(409, { error: 'Files changed. Preview generation again.' })
