@@ -23,14 +23,15 @@ function columnList(columns: string) {
   return names
 }
 
-function condition(column: string, parameter: string, values: NodeValues) {
-  if (!identifier.test(parameter) || !Object.hasOwn(values, parameter)) {
-    throw new Error(`Connect a Data node with the field ${parameter || '(empty)'}.`)
+function condition(column: string, parameter: string, values?: NodeValues) {
+  if (!identifier.test(parameter) || (values && !Object.hasOwn(values, parameter))) {
+    throw new Error(`Connect a Data or JSON node with the field ${parameter || '(empty)'}.`)
   }
-  return { sql: `${quote(column)} = $${parameter}`, values: { [parameter]: values[parameter] } }
+  return { sql: `${quote(column)} = $${parameter}`, values: values ? { [parameter]: values[parameter] } : {} }
 }
 
 type DataSettings = { fields: NodeField[] }
+type JsonSettings = { json: string; fields?: NodeField[] }
 type QuerySettings = { sql: string }
 type Filter = { table: string; column: string; parameter: string }
 type SelectSettings = Filter & { columns: string; limit: number }
@@ -48,23 +49,58 @@ const filter = [
   { id: 'parameter', label: 'Data field to match', type: 'text', placeholder: 'active' },
 ] as const
 
+function validFields(fields: unknown): fields is NodeField[] {
+  return Array.isArray(fields) && fields.length <= 32 && fields.every(field =>
+    field && typeof field.name === 'string' && identifier.test(field.name) &&
+    (typeof field.value === 'string' && field.value.length <= 4096 || Number.isFinite(field.value) || typeof field.value === 'boolean')) &&
+    new Set(fields.map(field => field.name)).size === fields.length
+}
+
+function validJson(value: unknown, depth = 0): boolean {
+  if (depth > 16) return false
+  if (value === null || typeof value === 'boolean' || Number.isFinite(value)) return true
+  if (typeof value === 'string') return value.length <= 4096
+  if (Array.isArray(value)) return value.every(item => validJson(item, depth + 1))
+  if (value && typeof value === 'object') return Object.entries(value).every(([key, item]) => key !== '__proto__' && validJson(item, depth + 1))
+  return false
+}
+
 export const nodeCatalog = {
   data: defineNode<DataSettings>({
     title: 'Data', category: 'data', inputs: [], output: { id: 'data', label: 'Values', type: 'object' },
     controls: [{ id: 'fields', type: 'fields', label: 'Data values' }],
     defaults: { fields: [{ name: 'name', value: 'Example' }] },
     validate(settings): settings is DataSettings {
-      const fields = record(settings).fields
-      return Array.isArray(fields) && fields.length <= 32 && fields.every(field =>
-        field && typeof field.name === 'string' && identifier.test(field.name) &&
-        (typeof field.value === 'string' && field.value.length <= 4096 || Number.isFinite(field.value) || typeof field.value === 'boolean')) &&
-        new Set(fields.map(field => field.name)).size === fields.length
+      return validFields(record(settings).fields)
     },
     build: ({ fields }) => ({ object: Object.fromEntries(fields.map(field => [field.name, field.value])) }),
   }),
+  json: defineNode<JsonSettings>({
+    title: 'JSON', category: 'data', inputs: [{ id: 'data', label: 'Input', type: 'object', accepts: ['rows'] }], output: { id: 'data', label: 'Values', type: 'object' },
+    controls: [{ id: 'json', type: 'textarea', label: 'JSON object',
+      help: 'Connected object fields are merged in. Query results appear under rows.' },
+      { id: 'fields', type: 'fields', label: 'Extra fields' }],
+    defaults: { json: '{}', fields: [] },
+    validate(settings): settings is JsonSettings {
+      const json = record(settings).json
+      const fields = record(settings).fields
+      if (typeof json !== 'string' || json.length > 8192 || (fields !== undefined && !validFields(fields))) return false
+      try {
+        const value = JSON.parse(json)
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+        const entries = Object.entries(value)
+        return entries.length <= 32 && entries.every(([name, field]) =>
+          identifier.test(name) && validJson(field))
+      } catch {
+        return false
+      }
+    },
+    build: ({ json, fields }, values) => ({ object: { ...values, ...JSON.parse(json) as NodeValues,
+      ...Object.fromEntries((fields ?? []).map(field => [field.name, field.value])) } }),
+  }),
   query: defineNode<QuerySettings>({
     title: 'SQL Query', category: 'database', inputs: databaseInputs, output: rows,
-    controls: [{ id: 'sql', type: 'textarea', label: 'SQL statement', help: 'Use named values such as $name from a connected Data node.' }],
+    controls: [{ id: 'sql', type: 'textarea', label: 'SQL statement', help: 'Use named values such as $name from a connected Data or JSON node.' }],
     defaults: { sql: 'SELECT 1 AS ready' },
     validate(settings): settings is QuerySettings {
       const sql = record(settings).sql
@@ -72,7 +108,7 @@ export const nodeCatalog = {
     },
     build: ({ sql }, values) => {
       if (!sqlKinds.test(sql.trim())) throw new Error('Enter a SELECT, INSERT, UPDATE or DELETE statement.')
-      return { sql: sql.trim(), values }
+      return { sql: sql.trim(), values: values ?? {} }
     },
   }),
   select: defineNode<SelectSettings>({
@@ -101,9 +137,9 @@ export const nodeCatalog = {
     build: (settings, values) => {
       const names = columnList(settings.columns)
       const identifiers = names.map(quote)
-      for (const name of names) if (!Object.hasOwn(values, name)) throw new Error(`Connect a Data node with the field ${name}.`)
+      for (const name of names) if (values && !Object.hasOwn(values, name)) throw new Error(`Connect a Data or JSON node with the field ${name}.`)
       return { sql: `INSERT INTO ${quote(settings.table)} (${identifiers.join(', ')}) VALUES (${names.map(name => '$' + name).join(', ')}) RETURNING *`,
-        values: Object.fromEntries(names.map(name => [name, values[name]])) }
+        values: values ? Object.fromEntries(names.map(name => [name, values[name]])) : {} }
     },
   }),
   delete: defineNode<Filter>({

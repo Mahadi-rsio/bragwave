@@ -4,7 +4,7 @@ Bragwave Studio builds server-side TypeScript functions in a Next.js App Router 
 
 ## Run Studio
 
-Use Node.js 22.13 or newer and pnpm 11. From the repository root, run:
+Use Node.js 22.16 or newer and pnpm 11. From the repository root, run:
 
 ```sh
 pnpm install --frozen-lockfile

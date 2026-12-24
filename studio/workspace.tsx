@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Background, Controls, Handle, Position, ReactFlow, type Connection, type Node as FlowNode, type NodeProps, type ReactFlowInstance } from '@xyflow/react'
 import { ChevronDown, Database, Play, Plus, Trash2 } from 'lucide-react'
-import { compatible, dataValues, databaseNode, nextPosition, type FunctionNode, type Link } from '../src/function-project'
+import { compatible, databaseNode, nextPosition, orderedNodes, type FunctionNode, type Link } from '../src/function-project'
 import { nodeCatalog, nodeKinds, type NodeKind } from '../src/nodes'
 import type { Port } from '../src/node-kit'
 import { NodeSettings } from './node-settings'
@@ -58,7 +58,7 @@ export function WorkflowView({ id, active }: { id: string; active: boolean }) {
         deletable: false, data: { label: definition.title, inputs: definition.inputs, output: definition.output } }
     }),
   ]
-  const edges = graph.links.map(link => ({ ...link, id: linkId(link), sourceHandle: link.input, targetHandle: link.input }))
+  const edges = graph.links.map(link => ({ ...link, id: linkId(link), sourceHandle: link.source === databaseNode ? 'database' : nodeCatalog[graph.nodes.find(node => node.id === link.source)!.kind].output.id, targetHandle: link.input }))
   function update(change: (graph: NonNullable<ReturnType<typeof graphById>>) => void) {
     edit(project => {
       const current = graphById(project, id)
@@ -68,7 +68,13 @@ export function WorkflowView({ id, active }: { id: string; active: boolean }) {
   function valid(connection: Pick<Connection, 'source' | 'target'> & { targetHandle?: string | null }) {
     const source = graph?.nodes.find(item => item.id === connection.source)
     const target = graph?.nodes.find(item => item.id === connection.target)
-    return !busy && compatible(connection.source === databaseNode ? databaseNode : source, target, connection.targetHandle ?? '')
+    if (!graph || busy || !compatible(connection.source === databaseNode ? databaseNode : source, target, connection.targetHandle ?? '')) return false
+    const input = connection.targetHandle === 'database' ? 'database' : 'data'
+    const links = graph.links.filter(link => link.target !== connection.target || link.input !== input)
+    try {
+      orderedNodes({ ...graph, links: [...links, { source: connection.source, target: connection.target, input }] })
+      return true
+    } catch { return false }
   }
   function add(kind: NodeKind) {
     const id = `node-${crypto.randomUUID()}`
@@ -82,15 +88,13 @@ export function WorkflowView({ id, active }: { id: string; active: boolean }) {
 
   let sqlPreview = ''
   if (node && nodeCatalog[node.kind].category === 'database') {
-    const input = graph.links.find(link => link.target === node.id && link.input === 'data')
-    const data = graph.nodes.find(item => item.id === input?.source)
     try {
-      const result = nodeCatalog[node.kind].prepare(node, dataValues(data))
+      const result = nodeCatalog[node.kind].template(node)
       if ('sql' in result) sqlPreview = result.sql
     } catch (error) { sqlPreview = error instanceof Error ? error.message : '' }
   }
   return <>
-    <header className="page-heading"><div><h1>{id}</h1><p>Connect SQLite and optional Data values to each Query.</p></div>
+    <header className="page-heading"><div><h1>{id}</h1><p>Connect values and query results to JSON, and SQLite to database operations.</p></div>
       <div className="button-row">
         <Button disabled={busy} variant="outline" onClick={() => void run('save')}>Save</Button>
         <Button disabled={busy} variant="outline" onClick={() => void run('test', id)}><Play /> Test</Button>
@@ -151,9 +155,9 @@ export function WorkflowView({ id, active }: { id: string; active: boolean }) {
       <p role="status">{status}</p>
       {trace?.map(step => <details open key={step.id}><summary>{step.id} · {step.error ? 'Error' : 'Result'}</summary>
         <pre>{step.error ?? JSON.stringify(step.rows, null, 2)}</pre></details>)}
-      {plan && <><h2>Generated changes</h2>{plan.changes.map(change => <details key={change.path}>
+      {plan && <><h2>Generated changes</h2>{plan.install?.length ? <p>Install {plan.install.join(', ')}</p> : null}{plan.changes.map(change => <details key={change.path}>
         <summary>{change.path}</summary><pre>{change.after}</pre></details>)}
-        <Button disabled={busy || !plan.changes.length} onClick={() => void run('apply', id)}>Apply files</Button></>}
+        <Button disabled={busy || !plan.changes.length && !plan.install?.length} onClick={() => void run('apply', id)}>Apply files</Button></>}
     </Card>}
   </>
 }

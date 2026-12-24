@@ -1,5 +1,5 @@
 import { identifier, isNodeKind, nodeCatalog, type NodeKind } from './nodes.js'
-import type { NodeField, NodeValue } from './node-kit.js'
+import type { NodeField, NodeValue, NodeValues, Port } from './node-kit.js'
 
 export const databaseNode = 'sqlite'
 export type Value = NodeValue
@@ -39,9 +39,10 @@ export function tableSql(table: Table) {
 }
 
 export function compatible(source: FunctionNode | 'sqlite' | undefined, target: FunctionNode | undefined, input: string) {
-  if (!target) return false
+  if (!target || !source || (source !== 'sqlite' && source.id === target.id)) return false
   const type = source === 'sqlite' ? 'sqlite' : source && nodeCatalog[source.kind].output.type
-  return nodeCatalog[target.kind].inputs.some(port => port.id === input && port.type === type)
+  const inputs: readonly Port[] = nodeCatalog[target.kind].inputs
+  return inputs.some(port => port.id === input && (port.type === type || port.accepts?.includes(type)))
 }
 
 export function parseFunctionProject(body: string): FunctionProject {
@@ -71,6 +72,7 @@ export function parseFunctionProject(body: string): FunctionProject {
           !Number.isFinite(node.position?.x) || !Number.isFinite(node.position?.y)) throw new Error('Invalid function node.')
       nodeIds.add(node.id)
       if (!isNodeKind(node.kind) || !nodeCatalog[node.kind].validate(node)) {
+        if (node.kind === 'json') throw new Error(`${node.id}: enter a valid JSON object with up to 32 named fields and valid extra fields.`)
         throw new Error(`${node.id}: invalid node settings.`)
       }
     }
@@ -80,44 +82,65 @@ export function parseFunctionProject(body: string): FunctionProject {
       const to = graph.nodes.find(node => node.id === link?.target)
       if (!link || !to || targets.has(`${to.id}:${link.input}`) ||
           !compatible(link.source === databaseNode ? databaseNode : from, to, link.input)) {
-        throw new Error('Connect SQLite to a Database port and Data to a Values port.')
+        throw new Error('Connect SQLite to Database, object values to Values, or rows and objects to JSON Input.')
       }
       targets.add(`${to.id}:${link.input}`)
     }
+    orderedNodes(graph)
   }
   return project
 }
 
-export function dataValues(source: FunctionNode | undefined) {
-  if (!source) return {}
-  const result = nodeCatalog[source.kind].prepare(source)
-  if ('object' in result) return result.object
-  throw new Error(`${source.id}: expected a Data output.`)
+export function orderedNodes(graph: FunctionGraph) {
+  const ordered: FunctionNode[] = []
+  const visiting = new Set<string>()
+  const visited = new Set<string>()
+  function visit(node: FunctionNode) {
+    if (visited.has(node.id)) return
+    if (visiting.has(node.id)) throw new Error(`${node.id}: workflow connections cannot contain a cycle.`)
+    visiting.add(node.id)
+    for (const link of graph.links.filter(link => link.target === node.id && link.source !== databaseNode)) {
+      const source = graph.nodes.find(item => item.id === link.source)
+      if (source) visit(source)
+    }
+    visiting.delete(node.id)
+    visited.add(node.id)
+    ordered.push(node)
+  }
+  graph.nodes.forEach(visit)
+  return ordered
 }
 
-export function executable(graph: FunctionGraph) {
-  const queries = graph.nodes.filter(node => nodeCatalog[node.kind].category === 'database')
-  if (!queries.length) throw new Error('Add a database operation before running the function.')
-  return queries.map(node => {
+export type Step =
+  | { kind: 'data' | 'json'; id: string; source?: string; values: NodeValues; expose: boolean }
+  | { kind: 'query'; id: string; source?: string; sql: string }
+
+export function executable(graph: FunctionGraph): Step[] {
+  if (!graph.nodes.length) throw new Error('Add a node before running the function.')
+  const known = new Map<string, NodeValues>()
+  return orderedNodes(graph).map(node => {
     const definition = nodeCatalog[node.kind]
     for (const port of definition.inputs) {
       if (port.required && !graph.links.some(link => link.target === node.id && link.input === port.id)) {
         throw new Error(port.id === 'database'
-          ? `${node.id}: connect the SQLite database port.` : `${node.id}: connect the Values port to a Data node.`)
+          ? `${node.id}: connect the SQLite database port.` : `${node.id}: connect the Values port to a Data or JSON node.`)
       }
     }
-    const dataId = graph.links.find(link => link.target === node.id && link.input === 'data')?.source
-    const data = graph.nodes.find(item => item.id === dataId)
+    const source = graph.links.find(link => link.target === node.id && link.input === 'data')?.source
+    const upstream = source ? known.get(source) : {}
     try {
-      const result = definition.prepare(node, dataValues(data))
-      if ('sql' in result) return {
-        id: node.id, sql: result.sql,
-        values: Object.fromEntries(Object.entries(result.values).map(([key, value]) => [key, typeof value === 'boolean' ? Number(value) : value])),
+      const result = upstream === undefined ? definition.template(node) : definition.prepare(node, upstream)
+      if ('sql' in result) return { kind: 'query', id: node.id, source, sql: result.sql }
+      if (upstream !== undefined) known.set(node.id, result.object)
+      const own = definition.prepare(node)
+      if ('object' in own) return {
+        kind: node.kind === 'json' ? 'json' : 'data', id: node.id, source, values: own.object,
+        expose: !graph.links.some(link => link.source === node.id),
       }
     } catch (error) {
-      throw new Error(`${node.id}: ${error instanceof Error ? error.message : 'Invalid query settings.'}`)
+      throw new Error(`${node.id}: ${error instanceof Error ? error.message : 'Invalid node settings.'}`)
     }
-    throw new Error(`${node.id}: expected a database operation.`)
+    throw new Error(`${node.id}: invalid operation.`)
   })
 }
 

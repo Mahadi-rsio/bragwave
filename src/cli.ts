@@ -10,9 +10,8 @@ import { functions } from './workflow.js'
 import { databaseProviders } from './database.js'
 import { testDatabase } from './database-test.js'
 import { functionFiles } from './function-files.js'
-import { dataValues, executable, functionDefaults, functionProjectFile, parseFunctionProject, tableSql } from './function-project.js'
-import { runQueries } from './sqlite-functions.js'
-import { nodeCatalog } from './nodes.js'
+import { executable, functionDefaults, functionProjectFile, parseFunctionProject, tableSql } from './function-project.js'
+import { runWorkflow } from './sqlite-functions.js'
 import { apply, discover, installPlan, plan, read, safe } from './workspace.js'
 
 const defaultBlueprint = '.bragwave/blueprint.json'
@@ -22,11 +21,11 @@ const commands = ['init', 'validate', 'plan', 'generate', 'dev']
 async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
-    options: { project: { type: 'string' }, apply: { type: 'boolean' }, plan: { type: 'boolean' }, help: { type: 'boolean' } },
+    options: { project: { type: 'string' }, port: { type: 'string' }, apply: { type: 'boolean' }, plan: { type: 'boolean' }, help: { type: 'boolean' } },
   })
   const [command] = positionals
   if (values.help || !command) {
-    console.log('bragwave <init|validate|plan|generate|dev> [--project <path>] [--apply|--plan]')
+    console.log('bragwave <init|validate|plan|generate|dev> [--project <path>] [--port <port>] [--apply|--plan]')
     return
   }
   if (!commands.includes(command) || positionals.length !== 1) throw new Error('Unknown command. Run bragwave --help.')
@@ -91,7 +90,9 @@ async function main() {
   source()
   const functionManifest = '.bragwave/function-files.json'
   const functionSource = () => read(root, functionProjectFile)
-  const host = '127.0.0.1:4500'
+  const port = Number(values.port ?? 4500)
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Use a port between 1 and 65535.')
+  const host = `127.0.0.1:${port}`
   const token = randomUUID()
   const fingerprint = (changes: unknown) => createHash('sha256').update(JSON.stringify(changes)).digest('hex')
   const asset = (name: string) => readFileSync(new URL(name, import.meta.url), 'utf8')
@@ -155,13 +156,20 @@ async function main() {
         if (functionAction === 'test') {
           const graph = project.functions.find(graph => graph.id === id)
           if (!graph) throw new Error('Choose a function first.')
-          const queries = executable(graph)
+          const steps = executable(graph)
           const dbPath = safe(root, project.path)
-          if (!existsSync(dbPath)) throw new Error('Create a table or configure an existing SQLite file first.')
-          const rows = runQueries(dbPath, queries, true)
-          const inputs = graph.nodes.filter(node => nodeCatalog[node.kind].category === 'data')
-            .map(node => ({ id: node.id, rows: [dataValues(node)] }))
-          return send(200, { traces: [{ id: 'sqlite', rows: [{ connected: true }] }, ...inputs, ...rows] })
+          const database = steps.some(step => step.kind === 'query')
+          if (database && !existsSync(dbPath)) throw new Error('Create a table or configure an existing SQLite file first.')
+          const traces = runWorkflow(dbPath, true, database, ({ data, json, query }) => {
+            const outputs = new Map<string, Record<string, unknown> | Record<string, unknown>[]>()
+            for (const step of steps) {
+              const input = step.source ? outputs.get(step.source) : undefined
+              const output = step.kind === 'query' ? query(step.id, step.sql, input)
+                : step.kind === 'json' ? json(step.id, input, step.values) : data(step.id, step.values)
+              outputs.set(step.id, output)
+            }
+          })
+          return send(200, { traces })
         }
         const before = functionSource()
         if (base !== before) return send(409, { error: 'Functions changed on disk. Reload Studio.' })
@@ -177,10 +185,11 @@ async function main() {
         const existing: Record<string, string> = JSON.parse(read(root, functionManifest) ?? '{}')
         const retained = new Set(Object.keys(existing).filter(path => path.startsWith(prefix) && !files.has(path)))
         const fullPlan = [...changes, ...plan(root, files, retained, prefix, functionManifest)]
-        const approvalHash = fingerprint(fullPlan)
-        if (functionAction === 'plan') return send(200, { changes: fullPlan, approval: approvalHash })
+        const dependencyPlan = installPlan(root, { 'drizzle-orm': '1.0.0-rc.6' })
+        const approvalHash = fingerprint({ fullPlan, dependencyPlan })
+        if (functionAction === 'plan') return send(200, { changes: fullPlan, install: dependencyPlan?.packages ?? [], approval: approvalHash })
         if (approval !== approvalHash) return send(409, { error: 'Files changed. Preview generation again.' })
-        apply(root, fullPlan, null)
+        apply(root, fullPlan, dependencyPlan)
         return send(200, { applied: fullPlan.length })
       }
       if (base !== undefined && base !== source()) return send(409, { error: 'Blueprint changed on disk. Reload Studio and review the latest version.' })
@@ -194,7 +203,7 @@ async function main() {
       send(400, { error: error instanceof Error ? error.message : 'Studio request failed.' })
     }
   })
-  server.listen(4500, '127.0.0.1', () => console.log(`Bragwave Studio at http://${host} for ${root}`))
+  server.listen(port, '127.0.0.1', () => console.log(`Bragwave Studio at http://${host} for ${root}`))
 }
 
 main().catch(error => {

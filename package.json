@@ -24,7 +24,7 @@
     "src/sqlite-functions.ts"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.16.0"
   },
   "packageManager": "pnpm@11.25.0",
   "scripts": {
@@ -51,5 +51,8 @@
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
     "zustand": "5.1.1"
+  },
+  "dependencies": {
+    "drizzle-orm": "1.0.0-rc.6"
   }
 }

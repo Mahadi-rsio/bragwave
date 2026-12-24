@@ -4,7 +4,7 @@ import type { Trace } from '../src/sqlite-functions'
 
 type Tab = 'functions' | 'globals' | 'db-table' | `function:${string}`
 type Change = { path: string; before: string | null; after: string | null }
-type Plan = { changes: Change[]; approval: string }
+type Plan = { changes: Change[]; approval: string; install?: string[] }
 type Studio = {
   project: FunctionProject | null
   root: string
@@ -81,14 +81,14 @@ export const useStudio = create<Studio>((set, get) => ({
     const body = JSON.stringify(project, null, 2) + '\n'
     set({ busy: true, status: '', trace: null, plan: action === 'apply' ? plan : null })
     try {
-      const result = await request<{ applied?: number; traces?: Trace[]; changes?: Change[]; approval?: string }>(
+      const result = await request<{ applied?: number; traces?: Trace[]; changes?: Change[]; approval?: string; install?: string[] }>(
         action, { body, base, id, approval: plan?.approval },
       )
       if (action === 'apply' || action === 'save') set({ base: body })
       if (get().current !== current) return
       if (action === 'plan' && result.changes && result.approval) {
-        set({ plan: { changes: result.changes, approval: result.approval },
-          status: result.changes.length ? '' : 'No generated changes.' })
+        set({ plan: { changes: result.changes, approval: result.approval, install: result.install },
+          status: result.changes.length || result.install?.length ? '' : 'No generated changes.' })
       } else if (action === 'test') {
         set({ trace: result.traces ?? [], status: 'Test complete. Changes were rolled back.' })
       } else {

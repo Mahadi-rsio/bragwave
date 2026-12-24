@@ -8,13 +8,20 @@ import { join, resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '..')
 const consumer = mkdtempSync(join(tmpdir(), 'bragwave-consumer-'))
+const buildArgs = process.platform === 'android' ? ['run', 'build', '--', '--webpack'] : ['run', 'build']
 const run = (command, args, cwd = consumer) => execFileSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
 try {
-  const [artifact] = JSON.parse(run('npm', ['pack', '--json', '--pack-destination', consumer], root))
+  const packed = JSON.parse(run('npm', ['pack', '--json', '--pack-destination', consumer], root))
+  const [artifact] = Array.isArray(packed) ? packed : Object.values(packed)
   const fixture = join(root, 'examples/photovault')
   for (const path of ['package.json', 'package-lock.json', 'tsconfig.json', 'app/layout.tsx', 'app/page.tsx']) {
     cpSync(join(fixture, path), join(consumer, path))
   }
+  const consumerManifest = join(consumer, 'package.json')
+  const cleanPackage = JSON.parse(readFileSync(consumerManifest, 'utf8'))
+  delete cleanPackage.devDependencies['@bragwave/studio']
+  delete cleanPackage.dependencies['drizzle-orm']
+  writeFileSync(consumerManifest, JSON.stringify(cleanPackage, null, 2))
   run('npm', ['install', '--no-audit', '--no-fund', '--save-dev', join(consumer, artifact.filename)])
   const cli = (...args) => run(join(consumer, 'node_modules/.bin/bragwave'), args)
   assert.match(cli('init'), /Initialized/)
@@ -34,7 +41,7 @@ try {
   const workspace = join(consumer, '_src-check')
   const srcProject = join(workspace, 'apps', 'web')
   mkdirSync(join(srcProject, 'src/app'), { recursive: true })
-  cpSync(join(fixture, 'package.json'), join(srcProject, 'package.json'))
+  writeFileSync(join(srcProject, 'package.json'), JSON.stringify(cleanPackage, null, 2))
   cpSync(join(fixture, 'app/layout.tsx'), join(srcProject, 'src/app/layout.tsx'))
   cli('init', '--project', workspace)
   cli('generate', '--project', workspace, '--apply')
@@ -59,8 +66,8 @@ try {
   const databasePath = join(consumer, 'test.sqlite')
   const writeToken = 'fixture-database-write'
   writeFileSync(join(consumer, '.env.local'), 'BRAGWAVE_SQLITE_PATH=test.sqlite\n')
-  const studio = spawn(process.execPath, ['node_modules/@bragwave/studio/dist/cli.js', 'dev'], { cwd: consumer, stdio: 'inherit' })
-  await withServer(studio, 'http://127.0.0.1:4500', async base => {
+  const studio = spawn(process.execPath, ['node_modules/@bragwave/studio/dist/cli.js', 'dev', '--port', '4511'], { cwd: consumer, stdio: 'inherit' })
+  await withServer(studio, 'http://127.0.0.1:4511', async base => {
     const html = await (await fetch(base)).text()
     assert.match(html, /editor.js/)
     assert.equal((await fetch(base + '/editor.js')).status, 200)
@@ -191,13 +198,21 @@ try {
     const insertion = {
       id: 'save-item',
       nodes: [
-        { id: 'data', kind: 'data', position: { x: 0, y: 0 }, fields: [
-          { name: 'name', value: "O'Reilly" }, { name: 'score', value: 4.5 }, { name: 'active', value: true },
-        ] },
+        { id: 'result', kind: 'json', position: { x: 0, y: 330 }, json: '{}', fields: [{ name: 'source', value: 'insert' }] },
+        { id: 'data', kind: 'json', position: { x: 0, y: 0 },
+          json: JSON.stringify({ score: 4.5 }), fields: [{ name: 'active', value: true }] },
         { id: 'insert', kind: 'query', position: { x: 0, y: 110 },
           sql: 'INSERT INTO items (name, score, active) VALUES ($name, $score, $active) RETURNING name, score, active' },
+        { id: 'seed', kind: 'data', position: { x: 0, y: 500 }, fields: [{ name: 'name', value: "O'Reilly" }] },
+        { id: 'check', kind: 'query', position: { x: 0, y: 440 },
+          sql: "SELECT json_extract($rows, '$[0].name') AS name, $source AS source" },
       ],
-      links: [{ source: 'sqlite', target: 'insert', input: 'database' }, { source: 'data', target: 'insert', input: 'data' }],
+      links: [
+        { source: 'seed', target: 'data', input: 'data' },
+        { source: 'sqlite', target: 'insert', input: 'database' }, { source: 'data', target: 'insert', input: 'data' },
+        { source: 'insert', target: 'result', input: 'data' },
+        { source: 'sqlite', target: 'check', input: 'database' }, { source: 'result', target: 'check', input: 'data' },
+      ],
     }
     functionProject.functions = [insertion, { id: 'read-items',
       nodes: [{ id: 'select', kind: 'query', position: { x: 0, y: 110 }, sql: 'SELECT name, score, active FROM items' }],
@@ -205,13 +220,16 @@ try {
     }]
     const functionsBody = JSON.stringify(functionProject)
     const missingDb = structuredClone(functionProject)
-    missingDb.functions[0].links.shift()
+    missingDb.functions[0].links = missingDb.functions[0].links.filter(link => link.source !== 'sqlite')
     const blocked = await post('function-project/test', { body: JSON.stringify(missingDb), id: 'save-item' })
     assert.match((await blocked.json()).error, /connect the SQLite/)
     assert.equal((await post('function-project/table', { body: functionsBody })).status, 200)
     const builtIn = structuredClone(functionProject)
     const builder = builtIn.functions[0]
-    builder.nodes = [builder.nodes[0],
+    builder.nodes = [
+      { id: 'data', kind: 'data', position: { x: 0, y: 0 }, fields: [
+        { name: 'name', value: "O'Reilly" }, { name: 'score', value: 4.5 }, { name: 'active', value: true },
+      ] },
       { id: 'add', kind: 'insert', position: { x: 0, y: 100 }, table: 'items', columns: 'name, score, active' },
       { id: 'find', kind: 'select', position: { x: 0, y: 200 }, table: 'items', columns: 'name, score', column: 'active', parameter: 'active', limit: 5 },
       { id: 'delete', kind: 'delete', position: { x: 0, y: 300 }, table: 'items', column: 'name', parameter: 'name' },
@@ -238,18 +256,34 @@ try {
     const builtInPlan = await (await post('function-project/plan', { body: JSON.stringify(builtIn), base: null, id: 'save-item' })).json()
     assert.match(builtInPlan.changes.find(change => change.path.endsWith('/save-item.ts')).after, /DELETE FROM/)
 
+    for (const json of ['{', '[]', 'null', '{"bad-key":1}', '{"score":1e999}']) {
+      const invalidJson = structuredClone(functionProject)
+      invalidJson.functions[0].nodes.find(node => node.id === 'data').json = json
+      const rejected = await post('function-project/plan', { body: JSON.stringify(invalidJson), base: null, id: 'save-item' })
+      assert.equal(rejected.status, 400)
+      assert.match((await rejected.json()).error, /valid JSON object/)
+    }
     const rehearsal = await (await post('function-project/test', { body: functionsBody, id: 'save-item' })).json()
-    assert.deepEqual(rehearsal.traces.map(step => step.id), ['sqlite', 'data', 'insert'])
-    assert.deepEqual(rehearsal.traces.at(-1).rows, [{ name: "O'Reilly", score: 4.5, active: 1 }])
+    assert.deepEqual(rehearsal.traces.map(step => step.id), ['sqlite', 'seed', 'data', 'insert', 'result', 'check'])
+    assert.deepEqual(rehearsal.traces[2].rows, [{ name: "O'Reilly", score: 4.5, active: true }])
+    assert.deepEqual(rehearsal.traces[4].rows, [{ rows: [{ name: "O'Reilly", score: 4.5, active: 1 }], source: 'insert' }])
+    assert.deepEqual(rehearsal.traces.at(-1).rows, [{ name: "O'Reilly", source: 'insert' }])
+    const cyclic = structuredClone(functionProject)
+    cyclic.functions[0].links[0].source = 'result'
+    const cycleResponse = await post('function-project/plan', { body: JSON.stringify(cyclic), base: null, id: 'save-item' })
+    assert.equal(cycleResponse.status, 400)
+    assert.match((await cycleResponse.json()).error, /cycle/)
     const checkDb = new DatabaseSync(join(consumer, functionProject.path), { readOnly: true })
     assert.equal(checkDb.prepare('SELECT count(*) AS count FROM items').get().count, 0)
     checkDb.close()
     const malformed = structuredClone(functionProject)
-    malformed.functions[0].nodes[1].sql += '; DELETE FROM items'
+    malformed.functions[0].nodes.find(node => node.id === 'insert').sql += '; DELETE FROM items'
     const multiple = await (await post('function-project/test', { body: JSON.stringify(malformed), id: 'save-item' })).json()
     assert.match(multiple.traces.at(-1).error, /one SQL statement/)
     const writePlan = await (await post('function-project/plan', { body: functionsBody, base: null, id: 'save-item' })).json()
     assert.ok(writePlan.changes.some(change => change.path === 'lib/bragwave/functions/save-item.ts'))
+    assert.deepEqual(writePlan.install, ['drizzle-orm@1.0.0-rc.6'])
+    assert.match(writePlan.changes.find(change => change.path.endsWith('/_sqlite.ts')).after, /drizzle-orm\/node-sqlite/)
     assert.equal((await post('function-project/apply', { body: functionsBody, base: null, id: 'save-item', approval: writePlan.approval })).status, 200)
     const readPlan = await (await post('function-project/plan', { body: functionsBody, base: functionsBody, id: 'read-items' })).json()
     assert.equal((await post('function-project/apply', { body: functionsBody, base: functionsBody, id: 'read-items', approval: readPlan.approval })).status, 200)
@@ -293,7 +327,7 @@ export function POST() {
   writeFileSync(file, JSON.stringify(neon))
   assert.deepEqual(JSON.parse(cli('plan')).install, ['@neondatabase/serverless@1.2.2'])
   cli('generate', '--apply')
-  run('npm', ['run', 'build'])
+  run('npm', buildArgs)
   writeFileSync(file, sqliteBlueprint)
   cli('generate', '--apply')
 
@@ -304,7 +338,7 @@ export function POST() {
   database.close()
 
   run('npm', ['uninstall', '--no-audit', '--no-fund', '@bragwave/studio'])
-  run('npm', ['run', 'build'])
+  run('npm', buildArgs)
   const port = process.env.PHOTOVAULT_TEST_PORT ?? '4619'
   const base = 'http://127.0.0.1:' + port
   const next = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', port], {

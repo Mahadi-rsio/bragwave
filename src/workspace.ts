@@ -41,6 +41,7 @@ export function installPlan(root: string, dependencies: Record<string, string>) 
   const pkg = JSON.parse(manifest ?? '{}')
   const packages = Object.entries(dependencies).flatMap(([name, version]) => {
     const current = pkg.dependencies?.[name]
+    if (current === version) return []
     const installed = typeof current === 'string' ? current.match(/^[~^]?(\d+)\.(\d+)\.\d+$/) : null
     const [major, minor] = version.split('.')
     if (installed?.[1] === major && (major !== '0' || installed[2] === minor)) return []
@@ -57,9 +58,10 @@ export function installPlan(root: string, dependencies: Record<string, string>) 
   }
   if (!manager || manager === 'package') manager = 'npm'
   if (manager !== 'npm' && manager !== 'pnpm') throw new Error(`Dependency installation currently supports npm and pnpm. Detected ${manager}.`)
+  const exact = packages.some(specifier => /@\d+\.\d+\.\d+-/.test(specifier)) ? ['--save-exact'] : []
   const args = manager === 'npm'
-    ? ['install', '--save-prod', '--ignore-scripts', '--no-audit', '--no-fund', ...packages]
-    : ['add', '--save-prod', '--ignore-scripts', ...packages]
+    ? ['install', '--save-prod', ...exact, '--ignore-scripts', '--no-audit', '--no-fund', ...packages]
+    : ['add', '--save-prod', ...exact, '--ignore-scripts', ...packages]
   return { manager, args, packages, manifest }
 }
 

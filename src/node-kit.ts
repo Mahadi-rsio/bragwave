@@ -1,6 +1,7 @@
 export type NodeValue = string | number | boolean
 export type NodeField = { name: string; value: NodeValue }
-export type NodeValues = Record<string, NodeValue>
+export type JsonValue = NodeValue | null | JsonValue[] | { [name: string]: JsonValue }
+export type NodeValues = Record<string, JsonValue>
 
 export type Control = {
   id: string
@@ -12,7 +13,8 @@ export type Control = {
   | { type: 'switch' | 'checkbox' | 'fields' }
 )
 
-export type Port = { id: string; label: string; type: 'sqlite' | 'object' | 'rows'; required?: boolean }
+export type PortType = 'sqlite' | 'object' | 'rows'
+export type Port = { id: string; label: string; type: PortType; accepts?: readonly PortType[]; required?: boolean }
 
 type Configuration<T extends object> = {
   title: string
@@ -22,7 +24,7 @@ type Configuration<T extends object> = {
   controls: readonly Control[]
   defaults: T
   validate: (settings: unknown) => settings is T
-  build: (settings: T, values: NodeValues) => { sql: string; values: NodeValues } | { object: NodeValues }
+  build: (settings: T, values: NodeValues | undefined) => { sql: string; values: NodeValues } | { object: NodeValues }
 }
 
 export function defineNode<T extends object>(definition: Configuration<T>) {
@@ -31,6 +33,10 @@ export function defineNode<T extends object>(definition: Configuration<T>) {
     prepare(settings: unknown, values: NodeValues = {}) {
       if (!definition.validate(settings)) throw new Error(`Invalid ${definition.title} settings.`)
       return definition.build(settings, values)
+    },
+    template(settings: unknown) {
+      if (!definition.validate(settings)) throw new Error(`Invalid ${definition.title} settings.`)
+      return definition.build(settings, undefined)
     },
   }
 }
