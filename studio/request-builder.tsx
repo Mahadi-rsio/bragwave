@@ -1,6 +1,8 @@
 import { Plus, Trash2 } from 'lucide-react'
 import { fieldTypes, requestSchema, type RequestField } from '../src/request-schema'
 import { Button } from './ui/button'
+import { Dropdown } from './ui/dropdown'
+import { CodePreview } from './ui/code-preview'
 import { Input } from './ui/input'
 
 function FieldList({ fields, update, depth = 0 }: {
@@ -22,10 +24,11 @@ function FieldList({ fields, update, depth = 0 }: {
       return <div className="schema-field" key={index}>
         <div className="schema-row">
           <label>Field name<Input value={field.name} onChange={event => change({ name: event.target.value })} /></label>
-          <label>Type<select value={field.type} onChange={event => {
-            const type = event.target.value as RequestField['type']
+          <div className="field-choice">Type<Dropdown label={'Type for ' + field.name} value={field.type}
+            options={fieldTypes.map(value => ({ value, label: value }))} onChange={value => {
+            const type = value as RequestField['type']
             change({ type, fields: type === 'object' ? [] : undefined, min: undefined, max: undefined, format: undefined, trim: undefined })
-          }}>{fieldTypes.map(type => <option key={type} value={type}>{type}</option>)}</select></label>
+          }} /></div>
           <div className="schema-flags">
             {(['required', 'nullable', 'array'] as const).map(flag => <label key={flag}>
               <input type="checkbox" checked={Boolean(field[flag])} onChange={event => change({ [flag]: event.target.checked })} />
@@ -42,9 +45,9 @@ function FieldList({ fields, update, depth = 0 }: {
               value={field[rule] ?? ''} onChange={event => change({ [rule]: event.target.value === '' ? undefined : event.target.valueAsNumber })} />
           </label>)}
           {string && <>
-            <label>Format<select value={field.format ?? ''} onChange={event => change({ format: (event.target.value || undefined) as RequestField['format'] })}>
-              <option value="">Text</option><option value="email">Email</option><option value="uuid">UUID</option><option value="url">URL</option>
-            </select></label>
+            <div className="field-choice">Format<Dropdown label={'Format for ' + field.name} value={field.format ?? ''}
+              options={[{ value: '', label: 'Text' }, { value: 'email', label: 'Email' }, { value: 'uuid', label: 'UUID' }, { value: 'url', label: 'URL' }]}
+              onChange={value => change({ format: (value || undefined) as RequestField['format'] })} /></div>
             <label className="trim-check"><input type="checkbox" checked={Boolean(field.trim)}
               onChange={event => change({ trim: event.target.checked })} /> Trim whitespace</label>
           </>}
@@ -64,8 +67,7 @@ export function RequestBuilder({ fields, update }: { fields: RequestField[]; upd
   try { preview = requestSchema(fields).code }
   catch (reason) { error = reason instanceof Error ? reason.message : 'Invalid request schema.' }
   return <>
-    <p>Only the fields below are accepted. Array rules apply to each item.</p>
     <FieldList fields={fields} update={update} />
-    {error ? <p role="alert">{error}</p> : <details><summary>Zod schema</summary><pre>{preview}</pre></details>}
+    {error ? <p role="alert">{error}</p> : <details><summary>Zod schema</summary><CodePreview title="Request schema" language="ts" code={preview} /></details>}
   </>
 }

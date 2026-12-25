@@ -33,6 +33,10 @@
     "test": "npm run build && node tests/packed.mjs"
   },
   "devDependencies": {
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/lang-json": "6.0.2",
+    "@codemirror/lang-sql": "6.10.0",
+    "@radix-ui/react-dropdown-menu": "2.3.1",
     "@radix-ui/react-label": "^2.1.21",
     "@radix-ui/react-slot": "1.5.4",
     "@radix-ui/react-switch": "^1.4.6",
@@ -40,6 +44,7 @@
     "@types/node": "22.19.15",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
+    "@uiw/react-codemirror": "4.25.15",
     "@xyflow/react": "^12.12.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Database, Plus, Table2, Trash2, Workflow, X } from 'lucide-react'
+import { ArrowLeft, Database, Plus, Table2, Trash2, Workflow, X } from 'lucide-react'
 import { tableSql, type Column } from '../src/function-project'
 import { WorkflowView } from './workspace'
 import { useStudio } from './state'
+import { CodePreview } from './ui/code-preview'
+import { Dropdown } from './ui/dropdown'
 import { Button } from './ui/button'
 import { Card } from './ui/card'
 import { Input } from './ui/input'
@@ -87,9 +89,9 @@ function Tables() {
         <h2>Columns</h2>
         {project.table.columns.map((column, index) => <div className="record-row" key={index}>
           <Input aria-label={`Column ${index + 1} name`} value={column.name} onChange={event => update(index, { name: event.target.value })} />
-          <select aria-label={`Column ${index + 1} type`} value={column.type} onChange={event => update(index, { type: event.target.value as Column['type'] })}>
-            {(['TEXT', 'INTEGER', 'REAL', 'BOOLEAN'] as const).map(type => <option key={type}>{type}</option>)}
-          </select>
+          <Dropdown label={`Column ${index + 1} type`} value={column.type} disabled={busy}
+            options={['TEXT', 'INTEGER', 'REAL', 'BOOLEAN'].map(value => ({ value, label: value }))}
+            onChange={type => update(index, { type: type as Column['type'] })} />
           <label className="required-toggle"><Switch checked={column.required} onCheckedChange={required => update(index, { required })} /> Required</label>
           <Button variant="ghost" size="icon" aria-label={`Remove column ${index + 1}`} onClick={() => edit(value => { value.table.columns.splice(index, 1) })}><Trash2 /></Button>
         </div>)}
@@ -105,7 +107,7 @@ function Tables() {
         </div>
       </fieldset>
       {(problem || status) && <p role="status">{problem || status}</p>}
-      {preview && <pre>{preview}</pre>}
+      {preview && <CodePreview title="SQL preview" language="sql" code={preview} />}
     </Card>
   </>
 }
@@ -113,29 +115,34 @@ function Tables() {
 function Dashboard() {
   const { project, root, tabs, current, open, close, init, status } = useStudio()
   useEffect(() => { void init() }, [init])
-  return <div className="dashboard">
-    <aside className="activity"><div className="brand"><span className="brand-icon"><Workflow size={19} /></span><span>Bragwave <small>Studio</small></span></div>
+  const editing = current.startsWith('api:')
+  const editorTabs = <div className="editor-tabs" aria-label="Open editors">{tabs.filter(tab => !editing || tab.startsWith('api:')).map(tab => {
+    const entry = navigation.find(item => item.id === tab)
+    const name = entry?.label ?? tab.slice('api:'.length)
+    return <div key={tab} className="editor-tab" data-active={current === tab}>
+      <Button variant="ghost" aria-pressed={current === tab} onClick={() => open(tab)}>{name}</Button>
+      {tab !== 'apis' && <Button variant="ghost" size="icon" aria-label={`Close ${name}`} onClick={() => close(tab)}><X /></Button>}
+    </div>
+  })}</div>
+  return <div className={editing ? 'dashboard editing' : 'dashboard'}>
+    {!editing && <aside className="activity"><div className="brand"><span className="brand-icon"><Workflow size={19} /></span><span>Bragwave <small>Studio</small></span></div>
       <nav className="activity-nav" aria-label="Studio navigation">{navigation.map(({ id, label, Icon }) => (
         <Button key={id} variant="ghost" aria-current={current === id || id === 'apis' && current.startsWith('api:') ? 'page' : undefined}
           onClick={() => open(id)}><Icon /> {label}</Button>
       ))}</nav>
-    </aside>
+    </aside>}
     <main className="editor">
-      <div className="editor-toolbar">
+      {!editing && <div className="editor-toolbar">
         <header className="project-bar"><span>Workspace</span><strong title={root}>{root.split(/[\\/]/).filter(Boolean).at(-1) ?? 'Bragwave Studio'}</strong></header>
-        <div className="editor-tabs" aria-label="Open editors">{tabs.map(tab => {
-          const entry = navigation.find(item => item.id === tab)
-          const name = entry?.label ?? tab.slice('api:'.length)
-          return <div key={tab} className="editor-tab" data-active={current === tab}>
-            <Button variant="ghost" aria-pressed={current === tab} onClick={() => open(tab)}>{name}</Button>
-            {tab !== 'apis' && <Button variant="ghost" size="icon" aria-label={`Close ${name}`} onClick={() => close(tab)}><X /></Button>}
-          </div>
-        })}</div>
-      </div>
+        {editorTabs}
+      </div>}
       {!project ? <p className="view" role="status">{status || 'Loading workspace…'}</p> :
         tabs.map(tab => <section className="view" hidden={tab !== current} key={tab}>
           {tab === 'apis' ? <Apis /> : tab === 'globals' ? <Globals /> : tab === 'db-table' ? <Tables />
-            : <WorkflowView id={tab.slice('api:'.length)} active={tab === current} />}
+            : <WorkflowView id={tab.slice('api:'.length)} active={tab === current} tabs={<>
+              <Button variant="ghost" size="icon" aria-label="Back to APIs" onClick={() => open('apis')}><ArrowLeft /></Button>
+              {editorTabs}
+            </>} />}
         </section>)}
     </main>
   </div>

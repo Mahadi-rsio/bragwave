@@ -2,6 +2,7 @@ import { Plus, Trash2 } from 'lucide-react'
 import type { Control, NodeValue } from '../src/node-kit'
 import type { Field } from '../src/function-project'
 import { Button } from './ui/button'
+import { Dropdown } from './ui/dropdown'
 import { Input } from './ui/input'
 import { Label } from './ui/label'
 import { Switch } from './ui/switch'
@@ -13,10 +14,11 @@ function ObjectFields({ fields, update }: { fields: Field[]; update: (fields: Fi
   return <div className="data-editor">
     {fields.map((field, index) => <div className="record-row" key={index}>
       <label>Parameter name<Input value={field.name} onChange={event => changeField(index, { name: event.target.value })} /></label>
-      <label>Type<select value={typeof field.value} onChange={event => {
+      <div className="field-choice">Type<Dropdown label={'Type for ' + field.name} value={typeof field.value}
+        options={['string', 'number', 'boolean'].map(value => ({ value, label: value }))} onChange={type => {
         const defaults: Record<string, NodeValue> = { string: '', number: 0, boolean: false }
-        changeField(index, { value: defaults[event.target.value] })
-      }}><option>string</option><option>number</option><option>boolean</option></select></label>
+        changeField(index, { value: defaults[type] })
+      }} /></div>
       <label>Value{typeof field.value === 'boolean' ? <Switch checked={field.value} onCheckedChange={value => changeField(index, { value })} />
         : <Input type={typeof field.value === 'number' ? 'number' : 'text'} value={field.value}
           onChange={event => changeField(index, { value: event.target.type === 'number' ? Number(event.target.value) : event.target.value })} />}</label>

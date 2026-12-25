@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Background, Controls, Handle, Position, ReactFlow, type Connection, type Node as FlowNode, type NodeProps, type ReactFlowInstance } from '@xyflow/react'
-import { ChevronDown, Database, Play, Plus, Trash2 } from 'lucide-react'
+import { ChevronDown, Code2, Database, Play, Plus, Save, Trash2 } from 'lucide-react'
 import { compatible, databaseNode, nextPosition, orderedNodes, type FunctionNode, type Link } from '../src/function-project'
 import { nodeCatalog, nodeKinds, type NodeKind } from '../src/nodes'
 import type { Port } from '../src/node-kit'
@@ -9,7 +9,9 @@ import { InsertBuilder } from './insert-builder'
 import { RequestBuilder } from './request-builder'
 import { NodeSettings } from './node-settings'
 import { Button } from './ui/button'
-import { Card } from './ui/card'
+import { BottomPanel } from './ui/bottom-panel'
+import { Dropdown } from './ui/dropdown'
+import { CodePreview } from './ui/code-preview'
 import { graphById, useStudio } from './state'
 
 const linkId = (link: Link) => `${link.source}:${link.target}:${link.input}`
@@ -28,7 +30,14 @@ function GraphNode({ data, selected }: NodeProps<CanvasNode>) {
 
 const nodeTypes = { function: GraphNode }
 
-export function WorkflowView({ id, active }: { id: string; active: boolean }) {
+const actions = {
+  save: { label: 'Save', icon: Save },
+  plan: { label: 'Generate', icon: Code2 },
+  test: { label: 'Test', icon: Play },
+  run: { label: 'Run & save', icon: Play },
+}
+
+export function WorkflowView({ id, active, tabs }: { id: string; active: boolean; tabs: ReactNode }) {
   const { project, selected, trace, plan, busy, status, edit, select, run, open } = useStudio()
   const graph = graphById(project, id)
   const [edge, setEdge] = useState('')
@@ -36,7 +45,12 @@ export function WorkflowView({ id, active }: { id: string; active: boolean }) {
   const [problem, setProblem] = useState('')
   const [flow, setFlow] = useState<ReactFlowInstance<CanvasNode> | null>(null)
   const wrapper = useRef<HTMLDivElement>(null)
-  const menu = useRef<HTMLDetailsElement>(null)
+  const [action, setAction] = useState<keyof typeof actions>('save')
+  const [panel, setPanel] = useState('Settings')
+  const content = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (content.current) content.current.scrollTop = 0
+  }, [panel, selected, edge])
   const count = graph?.nodes.length ?? 0
   useEffect(() => {
     const element = wrapper.current
@@ -59,10 +73,13 @@ export function WorkflowView({ id, active }: { id: string; active: boolean }) {
   const example = JSON.stringify(requestExample(request?.fields ?? []), null, 2)
   const database = graph.nodes.some(item => nodeCatalog[item.kind].category === 'database')
   function test(action: 'test' | 'run') {
+    setPanel('Test')
     try {
       const input = JSON.parse(body ?? example)
       setProblem('')
-      void run(action, id, input)
+      void run(action, id, input).then(() => {
+        if (useStudio.getState().current === 'api:' + id) setPanel('Results')
+      })
     } catch { setProblem('Enter valid JSON in the test body.') }
   }
   const nodes: CanvasNode[] = [
@@ -117,7 +134,7 @@ export function WorkflowView({ id, active }: { id: string; active: boolean }) {
       }
       current.nodes.push({ id, kind, position, ...structuredClone(nodeCatalog[kind].defaults) } as FunctionNode)
     })
-    if (menu.current) menu.current.open = false
+    setPanel('Settings')
     setEdge('')
     select(id)
   }
@@ -129,29 +146,40 @@ export function WorkflowView({ id, active }: { id: string; active: boolean }) {
       if ('sql' in result) sqlPreview = result.sql
     } catch (error) { sqlPreview = error instanceof Error ? error.message : '' }
   }
-  return <>
-    <header className="page-heading"><div><h1>POST /api/{id}</h1>
-      {database && <p>Requires a bearer token from BRAGWAVE_DATABASE_WRITE_TOKEN. Test rolls back writes. Run &amp; save commits them.</p>}</div>
-      <div className="button-row">
-        <Button disabled={busy} variant="outline" onClick={() => void run('save')}>Save</Button>
-        <Button disabled={busy} variant="outline" onClick={() => test('test')}><Play /> Test</Button>
-        {database && <Button disabled={busy} onClick={() => test('run')}><Play /> Run &amp; save</Button>}
-        <Button disabled={busy} variant="outline" onClick={() => void run('plan', id)}>Generate route</Button>
+  const selectedAction = action === 'run' && !database ? 'save' : action
+  const { icon: Icon, label } = actions[selectedAction]
+  const panels = ['Settings', 'Test', ...(trace || status && panel === 'Results' ? ['Results'] : []),
+    ...(plan || status && panel === 'Code' ? ['Code'] : [])]
+  function execute() {
+    if (selectedAction === 'test' || selectedAction === 'run') return test(selectedAction)
+    if (selectedAction === 'plan') setPanel('Code')
+    void run(selectedAction, id)
+  }
+  return <div className="workflow-editor">
+    <header className="workflow-toolbar">
+      {tabs}
+      <div className="action-control">
+        <Button disabled={busy} onClick={execute}><Icon /> {label}</Button>
+        <Dropdown label="Choose action" value={selectedAction} disabled={busy} trigger={<ChevronDown />}
+          options={Object.entries(actions).filter(([key]) => key !== 'run' || database)
+            .map(([value, item]) => ({ value, label: item.label }))}
+          onChange={value => {
+            setAction(value as keyof typeof actions)
+            if (value === 'test' || value === 'run') setPanel('Test')
+          }} />
       </div>
     </header>
-    <div className="workflow-grid">
-      <Card className="canvas-card"><div className="section-heading"><h2>Canvas</h2>
-        <details className="node-menu" ref={menu}><summary><Plus size={15} /> Add node <ChevronDown size={14} /></summary>
-          <div className="node-options">{nodeKinds.map(kind => <Button key={kind} size="sm" variant="ghost"
-            disabled={busy || count >= 32 || (kind === 'httpRequest' || kind === 'httpResponse') && graph.nodes.some(item => item.kind === kind)} onClick={() => add(kind)}>{nodeCatalog[kind].title}</Button>)}</div>
-        </details>
-      </div>
+    <div className="canvas-area">
+      <Dropdown label="Add node" disabled={busy || count >= 32} trigger={<><Plus /> Add node <ChevronDown /></>}
+        options={nodeKinds.filter(kind => !graph.nodes.some(item => item.kind === kind && kind.startsWith('http')))
+          .map(kind => ({ value: kind, label: nodeCatalog[kind].title }))}
+        onChange={kind => add(kind as NodeKind)} />
       <div className="graph" ref={wrapper} aria-label="API graph">
         <ReactFlow<CanvasNode> nodes={nodes} edges={edges} onInit={setFlow} nodeTypes={nodeTypes}
           nodesDraggable={!busy} nodesConnectable={!busy} connectOnClick isValidConnection={valid}
-          onNodeClick={(_, node) => { setEdge(''); select(node.id) }}
+          onNodeClick={(_, node) => { setEdge(''); select(node.id); setPanel('Settings') }}
           onPaneClick={() => { setEdge(''); select('') }}
-          onEdgeClick={(_, item) => { select(''); setEdge(item.id) }}
+          onEdgeClick={(_, item) => { select(''); setEdge(item.id); setPanel('Settings') }}
           edgesFocusable={!busy} edgesReconnectable={false} deleteKeyCode={busy ? null : ['Backspace', 'Delete']}
           onConnect={connection => {
             if (!valid(connection)) return
@@ -178,25 +206,39 @@ export function WorkflowView({ id, active }: { id: string; active: boolean }) {
           }}>
           <Background color="#cdd6e5" gap={18} /><Controls showInteractive={false} />
         </ReactFlow>
-      </div></Card>
-      <Card className="inspector">
-        {connections.map(link => <div className="connection-row" key={linkId(link)}>
-          <span>{title(link.source)} → {title(link.target)}</span>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => disconnect(link)}>Disconnect</Button>
-        </div>)}
-        <h2>{selected === databaseNode ? 'Global PostgreSQL' : node ? nodeCatalog[node.kind].title + ' settings' : 'Node settings'}</h2>
+      </div>
+    </div>
+    <BottomPanel>
+      <nav className="panel-tabs" aria-label="Bottom panel">
+        {panels.map(name => <Button variant="ghost" key={name} aria-pressed={panel === name}
+          onClick={() => setPanel(name)}>{name}</Button>)}
+        {busy && <span role="status">Working…</span>}
+      </nav>
+      <div className="panel-content" ref={content}>
+        {status && <p className="panel-status" role="status">{status}</p>}
+        {panel === 'Settings' && <div className="inspector">
+          <div className="inspector-heading">
+            <h2>{selected === databaseNode ? 'Global PostgreSQL' : node ? nodeCatalog[node.kind].title + ' settings' : edge ? 'Connection' : 'Node settings'}</h2>
+            {node && node.kind !== 'httpRequest' && node.kind !== 'httpResponse' && <Button size="sm" variant="ghost" disabled={busy} onClick={() => {
+              update(graph => { graph.nodes = graph.nodes.filter(item => item.id !== node.id)
+                graph.links = graph.links.filter(link => link.source !== node.id && link.target !== node.id) })
+              select('')
+            }}><Trash2 /> Remove node</Button>}
+          </div>
+          <div className="settings-layout">
+            <div className="settings-form">
         {selected === databaseNode ? <Button variant="outline" onClick={() => open('globals')}><Database /> Open Globals</Button>
           : node ? <fieldset disabled={busy} className="field">
             {node.kind === 'httpRequest' ? <RequestBuilder fields={node.fields} update={fields => update(graph => {
               const current = graph.nodes.find(item => item.id === node.id)
               if (current?.kind === 'httpRequest') current.fields = fields
             })} /> : node.kind === 'httpResponse' ? <label className="field">Success status
-              <select value={node.status} onChange={event => update(graph => {
-                const current = graph.nodes.find(item => item.id === node.id)
-                if (current?.kind === 'httpResponse') current.status = Number(event.target.value)
-              })}>
-                <option value="200">200 OK</option><option value="201">201 Created</option><option value="202">202 Accepted</option>
-              </select>
+              <Dropdown label="Success status" value={String(node.status)} disabled={busy}
+                options={[{ value: '200', label: '200 OK' }, { value: '201', label: '201 Created' }, { value: '202', label: '202 Accepted' }]}
+                onChange={value => update(graph => {
+                  const current = graph.nodes.find(item => item.id === node.id)
+                  if (current?.kind === 'httpResponse') current.status = Number(value)
+                })} />
               <p>Returns the connected JSON object. Query results appear under rows.</p>
             </label> : node.kind === 'insert' ? <InsertBuilder key={node.id} node={node}
               fields={graph.links.some(link => link.source === request?.id && link.target === node.id && link.input === 'data')
@@ -208,36 +250,45 @@ export function WorkflowView({ id, active }: { id: string; active: boolean }) {
               const current = graph.nodes.find(item => item.id === node.id)
               if (current) Object.assign(current, { [key]: value })
             })} />}
-            {sqlPreview && <details><summary>SQL preview</summary><pre>{sqlPreview}</pre></details>}
-            {node.kind !== 'httpRequest' && node.kind !== 'httpResponse' && <Button size="sm" variant="ghost" onClick={() => {
-              update(graph => { graph.nodes = graph.nodes.filter(item => item.id !== node.id)
-                graph.links = graph.links.filter(link => link.source !== node.id && link.target !== node.id) })
-              select('')
-            }}><Trash2 /> Remove node</Button>}
+            {sqlPreview && <CodePreview title="SQL preview" language="sql" code={sqlPreview} />}
           </fieldset> : !connections.length && <p>Select a node to edit it or a connection to disconnect it.</p>}
-      </Card>
-    </div>
-    <Card className="settings-card configured test-body">
-      <label className="field">Test request body
-        <textarea rows={4} spellCheck={false} disabled={busy} value={body ?? example} onChange={event => {
-          setBody(event.target.value)
-          setProblem('')
-        }} />
-      </label>
-      {problem && <p role="alert">{problem}</p>}
-      <div className="button-row">
-        <Button disabled={busy} variant="outline" onClick={() => test('test')}><Play /> Test request</Button>
-        <Button disabled={busy || body === null} variant="ghost" onClick={() => { setBody(null); setProblem('') }}>Reset example</Button>
+            </div>
+            {connections.length > 0 && <aside className="connections">
+              <h3>Connections</h3>
+              {connections.map(link => <div className="connection-row" key={linkId(link)}>
+                <span>{title(link.source)} → {title(link.target)}</span>
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => disconnect(link)}>Disconnect</Button>
+              </div>)}
+            </aside>}
+          </div>
+        </div>}
+        {panel === 'Test' && <div className="test-body">
+          <div className="inspector-heading"><h2>Test request body</h2>
+            <Button disabled={busy || body === null} variant="ghost" size="sm"
+              onClick={() => { setBody(null); setProblem('') }}>Reset example</Button>
+          </div>
+          <textarea rows={6} aria-label="Test request body" spellCheck={false} disabled={busy} value={body ?? example}
+            onChange={event => { setBody(event.target.value); setProblem('') }} />
+          {problem && <p role="alert">{problem}</p>}
+          {database && <p>Test rolls back writes. Run &amp; save commits them.</p>}
+        </div>}
+        {panel === 'Results' && trace?.map(step => step.error
+          ? <p role="alert" key={step.id}>{step.id} · {step.error}</p>
+          : <CodePreview key={step.id} title={title(step.id)} language="json"
+            code={JSON.stringify(step.id === graph.nodes.find(node => node.kind === 'httpResponse')?.id
+              ? step.rows?.[0] : step.rows, null, 2)} />)}
+        {panel === 'Code' && plan && <>
+          <div className="inspector-heading">
+            <h2>Generated changes</h2>
+            <Button disabled={busy || !plan.changes.length && !plan.install?.length}
+              onClick={() => void run('apply', id)}>Apply files</Button>
+          </div>
+          {plan.install?.length ? <p>Install {plan.install.join(', ')}</p> : null}
+          {plan.changes.map(change => change.after === null ? <p key={change.path}>Remove {change.path}</p>
+            : <CodePreview key={change.path} title={change.path} code={change.after}
+              language={change.path.endsWith('.json') ? 'json' : 'ts'} />)}
+        </>}
       </div>
-    </Card>
-    {(trace || plan || status) && <Card className="settings-card configured">
-      <p role="status">{status}</p>
-      {trace?.map(step => <details open key={step.id}><summary>{step.id} · {step.error ? 'Error' : 'Result'}</summary>
-        <pre>{step.error ?? JSON.stringify(step.id === graph.nodes.find(node => node.kind === 'httpResponse')?.id
-          ? step.rows?.[0] : step.rows, null, 2)}</pre></details>)}
-      {plan && <><h2>Generated changes</h2>{plan.install?.length ? <p>Install {plan.install.join(', ')}</p> : null}{plan.changes.map(change => <details key={change.path}>
-        <summary>{change.path}</summary><pre>{change.after}</pre></details>)}
-        <Button disabled={busy || !plan.changes.length && !plan.install?.length} onClick={() => void run('apply', id)}>Apply files</Button></>}
-    </Card>}
-  </>
+    </BottomPanel>
+  </div>
 }

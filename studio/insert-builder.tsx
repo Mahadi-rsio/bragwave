@@ -5,6 +5,8 @@ import type { FunctionNode } from '../src/function-project'
 import type { MappedInsert } from '../src/nodes'
 import type { RequestField } from '../src/request-schema'
 import { loadTables } from './state'
+import { CodePreview } from './ui/code-preview'
+import { Dropdown } from './ui/dropdown'
 import { Button } from './ui/button'
 
 type Props = {
@@ -51,18 +53,18 @@ export function InsertBuilder({ node, fields, update }: Props) {
 
   return <div className="insert-builder">
     <div className="insert-table">
-      <label className="field">Table
-        <select disabled={loading} value={selected} onChange={event => {
-          const next = tables.find(item => item.schema + '.' + item.name === event.target.value)
-          update({ schema: next?.schema ?? '', table: next?.name ?? '', mappings: [], returning: [] })
-        }}>
-          <option value="">Choose a table</option>
-          {!table && node.table && <option value={node.table}>{node.table} (unavailable)</option>}
-          {tables.map(item => <option key={item.schema + '.' + item.name} value={item.schema + '.' + item.name}>
-            {item.schema}.{item.name}
-          </option>)}
-        </select>
-      </label>
+      <div className="field">Table
+        <Dropdown label="Table" disabled={loading} value={selected}
+          options={[
+            { value: '', label: 'Choose a table' },
+            ...(!table && node.table ? [{ value: node.table, label: node.table + ' (unavailable)', disabled: true }] : []),
+            ...tables.map(item => ({ value: item.schema + '.' + item.name, label: item.schema + '.' + item.name })),
+          ]}
+          onChange={value => {
+            const next = tables.find(item => item.schema + '.' + item.name === value)
+            update({ schema: next?.schema ?? '', table: next?.name ?? '', mappings: [], returning: [] })
+          }} />
+      </div>
       <Button variant="outline" disabled={loading} onClick={() => setRevision(value => value + 1)}>
         <RefreshCw /> Refresh
       </Button>
@@ -77,22 +79,22 @@ export function InsertBuilder({ node, fields, update }: Props) {
       {writable.map(column => {
         const value = mappings.find(mapping => mapping.column === column.name)?.field ?? ''
         const missing = value && fields && !fields.some(field => field.name === value)
-        return <label className="insert-mapping" key={column.name}>
+        return <div className="insert-mapping" key={column.name}>
           <span><strong>{column.name}</strong><small>{column.type}{column.required && ' · Required'}</small></span>
           <span aria-hidden="true">→</span>
-          <select aria-label={'Request field for ' + column.name} disabled={!fields?.length} value={value}
-            aria-invalid={Boolean(missing || (column.required && !value))}
-            onChange={event => {
-              const field = event.target.value
+          <Dropdown label={'Request field for ' + column.name} disabled={!fields?.length} value={value}
+            invalid={Boolean(missing || (column.required && !value))}
+            options={[
+              { value: '', label: 'Choose request field' },
+              ...(value && (!fields || missing) ? [{ value, label: value + ' (unavailable)', disabled: true }] : []),
+              ...(fields ?? []).map(field => ({ value: field.name, label: field.name })),
+            ]}
+            onChange={field => {
               const next = mappings.filter(mapping => mapping.column !== column.name)
               if (field) next.push({ column: column.name, field })
               change({ mappings: next })
-            }}>
-            <option value="">Choose request field</option>
-            {value && (!fields || missing) && <option value={value}>{value} (unavailable)</option>}
-            {fields?.map(field => <option key={field.name} value={field.name}>{field.name}</option>)}
-          </select>
-        </label>
+            }} />
+        </div>
       })}
       <h3>Return</h3>
       <div className="insert-return">
@@ -103,8 +105,8 @@ export function InsertBuilder({ node, fields, update }: Props) {
           {column.name}
         </label>)}
       </div>
-      <p>{returning.length ? 'Response JSON keys' : 'No return fields selected'}</p>
-      <pre>{JSON.stringify(Object.fromEntries(returning.map(name => [name, '…'])), null, 2)}</pre>
+      <CodePreview title="Response JSON" language="json"
+        code={JSON.stringify(Object.fromEntries(returning.map(name => [name, '…'])), null, 2)} />
     </>}
   </div>
 }
