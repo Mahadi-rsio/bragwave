@@ -188,7 +188,7 @@ summary { cursor: pointer; overflow-wrap: anywhere; font-size: 13px; }
 .code-header { background: #f5f7fb; padding: 4px 10px; font-size: 13px; overflow-wrap: anywhere; }
 .code-preview .cm-editor { font-size: 13px; }
 .code-preview .cm-content { padding: 10px 0; }
-.code-preview .cm-scroller { line-height: 1.65; }
+.code-preview .cm-scroller { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; line-height: 1.65; }
 @container (min-width: 900px) {
   .settings-layout:has(.connections) { grid-template-columns: minmax(0,1fr) 265px; }
 }

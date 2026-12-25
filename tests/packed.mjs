@@ -76,7 +76,15 @@ try {
   const writeToken = 'fixture-database-write'
   const studio = spawn(process.execPath, ['node_modules/@bragwave/studio/dist/cli.js', 'dev', '--port', '4511'], { cwd: consumer, stdio: 'inherit' })
   await withServer(studio, 'http://127.0.0.1:4511', async base => {
-    const html = await (await fetch(base)).text()
+    const page = await fetch(base)
+    const html = await page.text()
+    const styleNonce = html.match(/name="studio-style-nonce" content="([a-f0-9-]+)"/)?.[1]
+    assert.ok(styleNonce)
+    const policy = page.headers.get('content-security-policy')
+    assert.ok(policy?.includes(`style-src 'self' 'nonce-${styleNonce}'`))
+    assert.doesNotMatch(policy, /unsafe-inline/)
+    const reloaded = await (await fetch(base)).text()
+    assert.ok(!reloaded.includes(styleNonce))
     assert.match(html, /editor.js/)
     assert.equal((await fetch(base + '/editor.js')).status, 200)
     assert.equal((await fetch(base + '/editor.css')).status, 200)

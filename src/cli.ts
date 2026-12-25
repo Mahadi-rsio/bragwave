@@ -108,12 +108,13 @@ async function main() {
     try {
       if (req.headers.host !== host) return send(403, { error: 'Open the exact loopback URL printed by Studio.' })
       if (req.method === 'GET' && req.url === '/') {
+        const styleNonce = randomUUID()
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store',
-          'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
+          'Content-Security-Policy': `default-src 'self'; style-src 'self' 'nonce-${styleNonce}'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'`,
         })
-        return res.end(asset('../studio/index.html').replace('__TOKEN__', token))
+        return res.end(asset('../studio/index.html').replace('__TOKEN__', token).replace('__STYLE_NONCE__', styleNonce))
       }
       if (req.method === 'GET' && (['/editor.js', '/editor.css'].includes(req.url ?? ''))) {
         res.writeHead(200, { 'Content-Type': req.url?.endsWith('.js') ? 'text/javascript' : 'text/css' })

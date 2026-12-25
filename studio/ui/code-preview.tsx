@@ -1,15 +1,19 @@
 import { useState } from 'react'
-import CodeMirror from '@uiw/react-codemirror'
+import CodeMirror, { EditorView } from '@uiw/react-codemirror'
 import { javascript } from '@codemirror/lang-javascript'
 import { json } from '@codemirror/lang-json'
 import { sql } from '@codemirror/lang-sql'
 import { Check, Copy } from 'lucide-react'
 import { Button } from './button'
 
+// CodeMirror inserts its layout and token styles at runtime.
+const styleNonce = document.querySelector<HTMLMetaElement>('meta[name=studio-style-nonce]')?.content ?? ''
+const previewStyles = EditorView.cspNonce.of(styleNonce)
+
 const languages = {
-  ts: [javascript({ typescript: true })],
-  json: [json()],
-  sql: [sql()],
+  ts: [previewStyles, javascript({ typescript: true })],
+  json: [previewStyles, json()],
+  sql: [previewStyles, sql()],
 }
 
 export function CodePreview({ code, language, title }: {

@@ -169,3 +169,10 @@ Next acceptance test — install a real local Better Auth session and PostgreSQL
 - The initial packed run failed the wrong-password case because the disposable PostgreSQL instance used trust authentication. Enabled SCRAM for loopback connections and reran the suite.
 - Next acceptance test — on a physical phone, drag the panel, rotate to landscape, select an Insert field, preview generated code and check scrolling and touch targets. The DOM checks exercise interaction handlers without browser layout.
 - Full packed gate passed with npm_config_offline=true npm_config_ignore_scripts=true npm_config_fetch_retries=0 npm_config_fetch_timeout=30000 node --env-file=/data/data/com.termux/files/usr/tmp/bw-pg/test.env tests/packed.mjs. Verified both Next.js production builds and HTTP endpoints after Studio removal. Stopped the disposable PostgreSQL instance.
+
+## Code preview styles under CSP
+
+- Baseline `f7fc6f6` after pulling `main`. CodeMirror was inserting layout and token styles without a nonce, so Studio's content security policy blocked them. Each Studio HTML response now issues a style nonce and passes it to CodeMirror. The policy still rejects unapproved inline styles.
+- `pnpm build` passed. Chromium reproduced the original sans-serif text, collapsed whitespace, stacked gutter, and single token color. After the fix, desktop and mobile checks confirmed monospace text, preserved indentation, line-number gutters, and distinct TypeScript and JSON token colors. SQL preview also passed on mobile.
+- The packed test checks that the HTML metadata and policy nonce match and that the nonce changes on reload. No remote writes.
+- `pnpm test` passed with Node.js 24.22.3 and disposable PostgreSQL 17 with password authentication. The initial trust-auth fixture could not validate the existing wrong-password test. The browser follow-up is a refresh from a newly packed build on a physical phone.
