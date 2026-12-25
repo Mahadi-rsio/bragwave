@@ -214,6 +214,57 @@ try {
     assert.equal((await post('apply', { body: withoutUnused, base: withStorage, approval: removePreview.approval })).status, 200)
     assert.throws(() => readFileSync(join(consumer, schemaPath)), { code: 'ENOENT' })
 
+    const apiProject = await (await fetch(base + '/api/api-project')).json()
+    assert.deepEqual(apiProject.graph.apis, [])
+    const httpRequest = { id: 'request', kind: 'httpRequest', position: { x: 0, y: 0 }, fields: [
+      { name: 'name', type: 'string', required: true, min: 2, max: 40, trim: true },
+      { name: 'score', type: 'integer', required: true, min: 0 },
+      { name: 'active', type: 'boolean', required: true },
+      { name: 'profile', type: 'object', required: false, fields: [
+        { name: 'email', type: 'string', required: true, format: 'email' },
+      ] },
+      { name: 'tags', type: 'string', array: true, required: false },
+    ] }
+    const httpResponse = { id: 'response', kind: 'httpResponse', position: { x: 0, y: 300 }, status: 201 }
+    const echo = { id: 'echo', nodes: [httpRequest, httpResponse], links: [
+      { source: 'request', target: 'response', input: 'data' },
+    ] }
+    const create = { id: 'create-item', nodes: [httpRequest, httpResponse, {
+      id: 'insert', kind: 'insert', position: { x: 0, y: 150 }, schema, table: 'users',
+      mappings: [{ column: 'db_name', field: 'name' }], returning: ['id', 'db_name'],
+    }], links: [
+      { source: 'request', target: 'insert', input: 'data' },
+      { source: 'postgres', target: 'insert', input: 'database' },
+      { source: 'insert', target: 'response', input: 'data' },
+    ] }
+    apiProject.graph.apis.push(echo, create)
+    const apiBody = JSON.stringify(apiProject.graph)
+    const input = { name: '  Ada  ', score: 9, active: true, profile: { email: 'ada@example.com' }, tags: ['one'] }
+    const testApi = (id, value) => post('api-project/test', { body: apiBody, id, input: value })
+    const accepted = await (await testApi('echo', input)).json()
+    assert.deepEqual(accepted.response, { status: 201, body: { ...input, name: 'Ada' } })
+    for (const invalid of [{}, { ...input, extra: true }, { ...input, score: 1.2 }, { ...input, profile: { email: 'bad' } }]) {
+      assert.equal((await testApi('echo', invalid)).status, 400)
+    }
+    const invalidGraph = structuredClone(apiProject.graph)
+    invalidGraph.apis[0].nodes[0].fields.push(httpRequest.fields[0])
+    assert.equal((await post('api-project/plan', { body: JSON.stringify(invalidGraph), id: 'echo', base: null })).status, 400)
+    const applyApi = async (id, base) => {
+      const draft = { id, base, body: apiBody }
+      const preview = await (await post('api-project/plan', draft)).json()
+      assert.ok(preview.changes.some(change => change.path === 'app/api/' + id + '/route.ts'))
+      assert.equal((await post('api-project/apply', { ...draft, approval: preview.approval })).status, 200)
+    }
+    await applyApi('echo', null)
+    const moved = structuredClone(apiProject.graph)
+    moved.apis[0].nodes[0].position.x += 20
+    const layout = await (await post('api-project/plan', { body: JSON.stringify(moved), id: 'echo', base: apiBody })).json()
+    assert.deepEqual(layout.changes.map(change => change.path), ['.bragwave/apis.json'])
+    const collision = structuredClone(apiProject.graph)
+    collision.apis[0].id = 'collision'
+    mkdirSync(join(consumer, 'app/api/collision'))
+    writeFileSync(join(consumer, 'app/api/collision/route.ts'), 'export const GET = () => new Response()')
+    assert.equal((await post('api-project/plan', { body: JSON.stringify(collision), id: 'collision', base: apiBody })).status, 400)
     const workspace = await (await fetch(base + '/api/function-project')).json()
     assert.equal(workspace.body, null)
     const functionProject = workspace.graph
@@ -269,6 +320,29 @@ try {
     assert.match((await missingConnection.json()).error, /DATABASE_URL/)
     writeFileSync(join(consumer, '.env.local'), 'DATABASE_URL=' + databaseUrl.href + '\n', { mode: 0o600 })
     assert.equal((await post('function-project/table', { body: functionsBody })).status, 200)
+    await database.unsafe("CREATE TABLE users (id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, db_name TEXT NOT NULL, private_value TEXT DEFAULT 'hidden')")
+    assert.equal((await post('database/tables', {}, { ...headers, 'x-studio-token': 'wrong' })).status, 403)
+    const { tables } = await (await post('database/tables', {})).json()
+    const users = tables.find(table => table.schema === schema && table.name === 'users')
+    assert.deepEqual(users.columns.map(column => [column.name, column.insertable, column.required, column.returnable]), [
+      ['id', false, false, true], ['db_name', true, true, true], ['private_value', true, false, true],
+    ])
+    for (const invalid of [
+      { mappings: [{ column: 'db_name', field: 'missing' }] },
+      { mappings: [{ column: 'db_name', field: 'name' }, { column: 'db_name', field: 'active' }] },
+      { returning: ['id', 'id'] }, { table: 'users; DROP TABLE users' },
+    ]) {
+      const graph = structuredClone(apiProject.graph)
+      Object.assign(graph.apis[1].nodes[2], invalid)
+      assert.equal((await post('api-project/plan', { id: 'create-item', body: JSON.stringify(graph), base: apiBody })).status, 400)
+    }
+    const disconnected = structuredClone(apiProject.graph)
+    disconnected.apis[1].links = create.links.filter(link => link.source !== 'request')
+    assert.equal((await post('api-project/plan', { id: 'create-item', body: JSON.stringify(disconnected), base: apiBody })).status, 400)
+    const rehearsalApi = await (await testApi('create-item', input)).json()
+    assert.deepEqual(rehearsalApi.response.body, { id: 1, db_name: 'Ada' })
+    assert.equal((await database`SELECT count(*)::int AS count FROM users`)[0].count, 0)
+    assert.equal((await database`SELECT count(*)::int AS count FROM items`)[0].count, 0)
     const builtIn = structuredClone(functionProject)
     const builder = builtIn.functions[0]
     builder.nodes = [
@@ -358,6 +432,7 @@ try {
     assert.deepEqual(writePlan.install, ['drizzle-orm@1.0.0-rc.6'])
     assert.match(writePlan.changes.find(change => change.path.endsWith('/_postgres.ts')).after, /drizzle-orm\/postgres-js/)
     assert.equal((await post('function-project/apply', { body: functionsBody, base: null, id: 'save-item', approval: writePlan.approval })).status, 200)
+    await applyApi('create-item', apiBody)
     const readPlan = await (await post('function-project/plan', { body: functionsBody, base: functionsBody, id: 'read-items' })).json()
     assert.equal((await post('function-project/apply', { body: functionsBody, base: functionsBody, id: 'read-items', approval: readPlan.approval })).status, 200)
     assert.equal(readFileSync(file, 'utf8'), withoutUnused)
@@ -413,6 +488,23 @@ export async function POST() {
     cwd: consumer, stdio: 'inherit', env: { ...process.env, DATABASE_URL: databaseUrl.href, BRAGWAVE_DATABASE_WRITE_TOKEN: writeToken },
   })
   await withServer(next, base, async () => {
+    const apiRequest = (id, body, token) => fetch(base + '/api/' + id, {
+      method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) },
+      body: JSON.stringify(body),
+    })
+    const valid = { name: '  Ada  ', score: 9, active: true }
+    const echoed = await apiRequest('echo', valid)
+    assert.equal(echoed.status, 201)
+    assert.deepEqual(await echoed.json(), { ...valid, name: 'Ada' })
+    assert.equal((await apiRequest('echo', { ...valid, score: '9' })).status, 400)
+    assert.equal((await fetch(base + '/api/echo', { method: 'POST', body: '{}' })).status, 415)
+    assert.equal((await fetch(base + '/api/echo', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{' })).status, 400)
+    assert.equal((await apiRequest('create-item', valid)).status, 401)
+    assert.equal((await apiRequest('create-item', {}, writeToken)).status, 400)
+    const created = await apiRequest('create-item', valid, writeToken)
+    assert.equal(created.status, 201)
+    assert.deepEqual(await created.json(), { id: 2, db_name: 'Ada' })
+    assert.deepEqual(await database`SELECT db_name, private_value FROM users`.then(rows => [...rows]), [{ db_name: 'Ada', private_value: 'hidden' }])
     const functionResponse = await fetch(base + '/api/function-fixture', { method: 'POST' })
     assert.equal(functionResponse.status, 200)
     assert.deepEqual((await functionResponse.json())[0].rows, [{ name: "O'Reilly", score: 4.5, active: true }])
@@ -489,7 +581,8 @@ async function checkGeneratedClients(base, token) {
   const { transpileModule, ModuleKind } = require('typescript')
   const target = join(consumer, '.client-test')
   mkdirSync(join(target, 'schemas'), { recursive: true })
-  for (const name of ['text-stats-client', 'text-stats-schema', 'text-transform-client', 'text-transform-schema', 'schemas/text-schema']) {
+  mkdirSync(join(target, 'apis'))
+  for (const name of ['apis/echo', 'text-stats-client', 'text-stats-schema', 'text-transform-client', 'text-transform-schema', 'schemas/text-schema']) {
     const source = readFileSync(join(consumer, 'lib/bragwave', name + '.ts'), 'utf8')
     const { outputText } = transpileModule(source, { compilerOptions: { module: ModuleKind.CommonJS } })
     writeFileSync(join(target, name + '.js'), outputText)
@@ -499,6 +592,9 @@ async function checkGeneratedClients(base, token) {
   const fetchHttp = globalThis.fetch
   try {
     globalThis.fetch = (path, options) => fetchHttp(new URL(path, base), options)
+    const echo = require(join(target, 'apis/echo.js'))
+    assert.deepEqual(await echo.post({ name: '  Ada  ', score: 9, active: true }), { name: 'Ada', score: 9, active: true })
+    await assert.rejects(echo.post({ name: 'Ada', score: 'bad', active: true }))
     assert.deepEqual(await textStats.analyze({ text: 'hello 🌊' }), { words: 2, characters: 7 })
     await assert.rejects(textStats.analyze({ text: 42 }))
     assert.deepEqual(await textTransform.run({ message: 'HELLO' }, { token, origin: base }), { text: 'hello' })

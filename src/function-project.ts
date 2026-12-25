@@ -1,4 +1,4 @@
-import { identifier, isNodeKind, nodeCatalog, type NodeKind } from './nodes.js'
+import { identifier, isNodeKind, nodeCatalog, nodeKinds, type NodeKind } from './nodes.js'
 import type { NodeField, NodeValue, NodeValues, Port } from './node-kit.js'
 
 export const databaseNode = 'postgres'
@@ -20,8 +20,40 @@ export const functionDefaults: FunctionProject = {
   table: { name: 'items', columns: [{ name: 'name', type: 'TEXT', required: true }] },
 }
 
-export function createFunction(id: string): FunctionGraph {
-  return { id, nodes: [], links: [] }
+export type ApiProject = { version: 1; apis: FunctionGraph[]; table: Table }
+export const apiProjectFile = '.bragwave/apis.json'
+
+export function createApi(id: string): FunctionGraph {
+  return {
+    id,
+    nodes: [
+      { id: 'request', kind: 'httpRequest', position: { x: 195, y: 0 }, ...structuredClone(nodeCatalog.httpRequest.defaults) },
+      { id: 'response', kind: 'httpResponse', position: { x: 195, y: 260 }, status: 200 },
+    ],
+    links: [],
+  }
+}
+
+export function apiDefaults(legacy?: FunctionProject): ApiProject {
+  const apis: FunctionGraph[] = []
+  for (const graph of legacy?.functions ?? []) {
+    // Only migrate simple flows whose JSON output wraps the upstream rows.
+    const data = graph.nodes.find(node => node.kind === 'data')
+    const json = graph.nodes.find(node => node.kind === 'json')
+    if (data?.kind !== 'data' || json?.kind !== 'json' || json.fields?.length ||
+        json.json.trim() !== '{}' || graph.nodes.some(node => node !== data && node !== json && nodeCatalog[node.kind].category !== 'database')) continue
+    if (!graph.links.some(link => link.target === json.id) || graph.links.some(link => link.source === json.id)) continue
+    const fields = data.fields.map(field => ({
+      name: field.name, type: typeof field.value as 'string' | 'number' | 'boolean', required: true,
+    }))
+    const nodes = graph.nodes.map(node => {
+      if (node === data) return { id: node.id, position: node.position, kind: 'httpRequest' as const, fields }
+      if (node === json) return { id: node.id, position: node.position, kind: 'httpResponse' as const, status: 200 }
+      return node
+    })
+    apis.push({ ...graph, nodes })
+  }
+  return { version: 1, apis, table: legacy?.table ?? functionDefaults.table }
 }
 
 export const functionName = /^[a-z][a-z0-9-]{0,62}$/
@@ -45,17 +77,29 @@ export function compatible(source: FunctionNode | 'postgres' | undefined, target
   return inputs.some(port => port.id === input && (port.type === type || port.accepts?.includes(type)))
 }
 
+export function parseApiProject(body: string): ApiProject {
+  const project = parseGraphs(body, true)
+  return { version: 1, apis: project.functions, table: project.table }
+}
+
 export function parseFunctionProject(body: string): FunctionProject {
-  if (Buffer.byteLength(body) > 64 * 1024) throw new Error('Keep the function project below 64 KiB.')
+  return parseGraphs(body, false)
+}
+
+function parseGraphs(body: string, api: boolean): FunctionProject {
+  if (Buffer.byteLength(body) > 64 * 1024) throw new Error('Keep the project below 64 KiB.')
   const source = JSON.parse(body)
-  const legacy = source?.version === 1
-  if ((!legacy && source?.version !== 2) || Object.keys(source).some(key =>
-    !['version', 'functions', 'table'].includes(key) && !(legacy && key === 'path'))) {
+  if (api && (source?.version !== 1 || Object.keys(source).some(key => !['version', 'apis', 'table'].includes(key)))) {
+    throw new Error('Use a version 1 API project.')
+  }
+  const legacy = !api && source?.version === 1
+  if (!api && ((!legacy && source?.version !== 2) || Object.keys(source).some(key =>
+    !['version', 'functions', 'table'].includes(key) && !(legacy && key === 'path')))) {
     throw new Error('Use a version 2 function project with server-side DATABASE_URL configuration.')
   }
-  const project: FunctionProject = { version: 2, functions: source.functions, table: source.table }
+  const project: FunctionProject = { version: 2, functions: api ? source.apis : source.functions, table: source.table }
   if (!Array.isArray(project.functions) || project.functions.length > 32 || !Array.isArray(project.table?.columns) ||
-      typeof project.table.name !== 'string') throw new Error('Invalid function project.')
+      typeof project.table.name !== 'string') throw new Error('Invalid workflow project.')
   for (const column of project.table.columns) {
     if (!column || typeof column.name !== 'string' || !columnTypes.includes(column.type) || typeof column.required !== 'boolean') {
       throw new Error('Invalid table column.')
@@ -65,15 +109,15 @@ export function parseFunctionProject(body: string): FunctionProject {
   for (const graph of project.functions) {
     if (!graph || typeof graph.id !== 'string' || !functionName.test(graph.id) || ids.has(graph.id) ||
         !Array.isArray(graph.nodes) || graph.nodes.length > 32 || !Array.isArray(graph.links) || graph.links.length > 64) {
-      throw new Error('Use a unique function name and up to 32 nodes.')
+      throw new Error('Use a unique name and up to 32 nodes.')
     }
     ids.add(graph.id)
     const nodeIds = new Set<string>([databaseNode])
     for (const node of graph.nodes) {
       if (!node || typeof node.id !== 'string' || !functionName.test(node.id) || nodeIds.has(node.id) ||
-          !Number.isFinite(node.position?.x) || !Number.isFinite(node.position?.y)) throw new Error('Invalid function node.')
+          !Number.isFinite(node.position?.x) || !Number.isFinite(node.position?.y)) throw new Error('Invalid workflow node.')
       nodeIds.add(node.id)
-      if (!isNodeKind(node.kind) || !nodeCatalog[node.kind].validate(node)) {
+      if (!isNodeKind(node.kind) || (api ? !nodeKinds.includes(node.kind) : node.kind.startsWith('http')) || !nodeCatalog[node.kind].validate(node)) {
         if (node.kind === 'json') throw new Error(`${node.id}: enter a valid JSON object with up to 32 named fields and valid extra fields.`)
         throw new Error(`${node.id}: invalid node settings.`)
       }
@@ -85,11 +129,14 @@ export function parseFunctionProject(body: string): FunctionProject {
       const to = graph.nodes.find(node => node.id === link?.target)
       if (!link || !to || targets.has(`${to.id}:${link.input}`) ||
           !compatible(link.source === databaseNode ? databaseNode : from, to, link.input)) {
-        throw new Error('Connect PostgreSQL to Database, object values to Values, or rows and objects to JSON Input.')
+        throw new Error('Connect PostgreSQL to Database, object values to Values, or rows and objects to the response body.')
       }
       targets.add(`${to.id}:${link.input}`)
     }
     orderedNodes(graph)
+    if (api && ['httpRequest', 'httpResponse'].some(kind => graph.nodes.filter(node => node.kind === kind).length !== 1)) {
+      throw new Error(graph.id + ' needs one HttpRequest and one HttpResponse.')
+    }
   }
   return project
 }

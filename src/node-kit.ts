@@ -1,3 +1,5 @@
+export const identifier = /^[A-Za-z][A-Za-z0-9_]{0,62}$/
+
 export type NodeValue = string | number | boolean
 export type NodeField = { name: string; value: NodeValue }
 export type JsonValue = NodeValue | null | JsonValue[] | { [name: string]: JsonValue }
@@ -13,7 +15,7 @@ export type Control = {
   | { type: 'switch' | 'checkbox' | 'fields' }
 )
 
-export type PortType = 'postgres' | 'object' | 'rows'
+export type PortType = 'postgres' | 'object' | 'rows' | 'response'
 export type Port = { id: string; label: string; type: PortType; accepts?: readonly PortType[]; required?: boolean }
 
 type Configuration<T extends object> = {

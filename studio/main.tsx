@@ -11,26 +11,26 @@ import { Label } from './ui/label'
 import { Switch } from './ui/switch'
 
 const navigation = [
-  { id: 'functions', label: 'Functions', Icon: Workflow },
+  { id: 'apis', label: 'APIs', Icon: Workflow },
   { id: 'globals', label: 'Globals', Icon: Database },
   { id: 'db-table', label: 'DB Table', Icon: Table2 },
 ] as const
 
-function Functions() {
+function Apis() {
   const { project, create, open, status } = useStudio()
   const [name, setName] = useState('')
   return <>
-    <header className="page-heading"><div><h1>Functions</h1><p>Build a node graph and generate a server-side TypeScript function.</p></div></header>
+    <header className="page-heading"><div><h1>APIs</h1><p>Build a JSON endpoint for your Next.js app.</p></div></header>
     <Card className="settings-card">
       <form onSubmit={event => { event.preventDefault(); if (create(name)) setName('') }}>
-        <div className="field"><Label htmlFor="function-name">Function name</Label>
-          <Input id="function-name" placeholder="list-items" value={name} onChange={event => setName(event.target.value)} required />
+        <div className="field"><Label htmlFor="api-name">Route name</Label>
+          <Input id="api-name" placeholder="create-item" value={name} onChange={event => setName(event.target.value)} required />
         </div>
-        <Button type="submit"><Plus /> Create function</Button>
+        <Button type="submit"><Plus /> Create API</Button>
       </form>
       {status && <p role="status">{status}</p>}
-      {project?.functions.map(graph => <Button className="instance-link" key={graph.id} variant="ghost"
-        onClick={() => open(`function:${graph.id}`)}>{graph.id}<Workflow /></Button>)}
+      {project?.apis.map(graph => <Button className="instance-link" key={graph.id} variant="ghost"
+        onClick={() => open(`api:${graph.id}`)}>POST /api/{graph.id}<Workflow /></Button>)}
     </Card>
   </>
 }
@@ -43,7 +43,7 @@ function Globals() {
   }
   if (!project) return null
   return <>
-    <header className="page-heading"><div><h1>Global nodes</h1><p>Every function uses the same PostgreSQL resource.</p></div></header>
+    <header className="page-heading"><div><h1>Global nodes</h1><p>Every API uses the same PostgreSQL resource.</p></div></header>
     <Card className="settings-card">
       <h2>PostgreSQL or Neon</h2>
       <div className="field">
@@ -51,7 +51,7 @@ function Globals() {
         <Input id="database-url" type="password" autoComplete="off" spellCheck={false}
           placeholder="postgresql://user:password@host/database?sslmode=require"
           disabled={busy} value={url} onChange={event => setUrl(event.target.value)} />
-        <p>Leave this blank to test the current connection. Saving replaces DATABASE_URL in .env.local for all functions.</p>
+        <p>Leave this blank to test the current connection. Saving replaces DATABASE_URL in .env.local for all APIs.</p>
       </div>
       <div className="button-row">
         <Button disabled={busy || !url.trim()} onClick={() => void save()}>Save connection</Button>
@@ -116,7 +116,7 @@ function Dashboard() {
   return <div className="dashboard">
     <aside className="activity"><div className="brand"><span className="brand-icon"><Workflow size={19} /></span><span>Bragwave <small>Studio</small></span></div>
       <nav className="activity-nav" aria-label="Studio navigation">{navigation.map(({ id, label, Icon }) => (
-        <Button key={id} variant="ghost" aria-current={current === id || id === 'functions' && current.startsWith('function:') ? 'page' : undefined}
+        <Button key={id} variant="ghost" aria-current={current === id || id === 'apis' && current.startsWith('api:') ? 'page' : undefined}
           onClick={() => open(id)}><Icon /> {label}</Button>
       ))}</nav>
     </aside>
@@ -125,17 +125,17 @@ function Dashboard() {
         <header className="project-bar"><span>Workspace</span><strong title={root}>{root.split(/[\\/]/).filter(Boolean).at(-1) ?? 'Bragwave Studio'}</strong></header>
         <div className="editor-tabs" aria-label="Open editors">{tabs.map(tab => {
           const entry = navigation.find(item => item.id === tab)
-          const name = entry?.label ?? tab.slice('function:'.length)
+          const name = entry?.label ?? tab.slice('api:'.length)
           return <div key={tab} className="editor-tab" data-active={current === tab}>
             <Button variant="ghost" aria-pressed={current === tab} onClick={() => open(tab)}>{name}</Button>
-            {tab !== 'functions' && <Button variant="ghost" size="icon" aria-label={`Close ${name}`} onClick={() => close(tab)}><X /></Button>}
+            {tab !== 'apis' && <Button variant="ghost" size="icon" aria-label={`Close ${name}`} onClick={() => close(tab)}><X /></Button>}
           </div>
         })}</div>
       </div>
       {!project ? <p className="view" role="status">{status || 'Loading workspace…'}</p> :
         tabs.map(tab => <section className="view" hidden={tab !== current} key={tab}>
-          {tab === 'functions' ? <Functions /> : tab === 'globals' ? <Globals /> : tab === 'db-table' ? <Tables />
-            : <WorkflowView id={tab.slice('function:'.length)} active={tab === current} />}
+          {tab === 'apis' ? <Apis /> : tab === 'globals' ? <Globals /> : tab === 'db-table' ? <Tables />
+            : <WorkflowView id={tab.slice('api:'.length)} active={tab === current} />}
         </section>)}
     </main>
   </div>

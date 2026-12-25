@@ -8,9 +8,13 @@ import { compile, dependenciesFor, parseBlueprint, plugins, preset, studioBluepr
 import { extensionCatalog } from './extensions.js'
 import { functions } from './workflow.js'
 import { databaseProviders } from './database.js'
+import { databaseTables } from './database-tables.js'
 import { saveDatabase, serverEnvironment, testDatabase } from './database-test.js'
+import { nodeCatalog } from './nodes.js'
+import { apiFiles } from './api-files.js'
+import { testApi } from './api-project.js'
 import { functionFiles } from './function-files.js'
-import { executable, functionDefaults, functionProjectFile, parseFunctionProject, tableSql } from './function-project.js'
+import { apiDefaults, apiProjectFile, parseApiProject, executable, functionDefaults, functionProjectFile, parseFunctionProject, tableSql } from './function-project.js'
 import { executeDatabase, runWorkflow } from './postgres-functions.js'
 import { apply, discover, installPlan, plan, read, safe } from './workspace.js'
 
@@ -118,12 +122,18 @@ async function main() {
       if (req.method === 'GET' && req.url === '/api/blueprint') {
         return send(200, { body: source(), graph: studioBlueprint(parseBlueprint(source())), plugins, databaseProviders, extensionCatalog, functions, project: root, client: `${app === 'app' ? 'lib' : 'src/lib'}/bragwave/client.ts` })
       }
+      if (req.method === 'GET' && req.url === '/api/api-project') {
+        const body = read(root, apiProjectFile)
+        const legacy = body === null ? functionSource() : null
+        return send(200, { body, project: root, graph: body ? parseApiProject(body) : apiDefaults(legacy ? parseFunctionProject(legacy) : undefined) })
+      }
       if (req.method === 'GET' && req.url === '/api/function-project') {
         const body = functionSource()
         return send(200, { body, project: root, graph: body ? parseFunctionProject(body) : functionDefaults })
       }
+      const apiAction = req.url?.match(/^\/api\/api-project\/(save|plan|apply|test|run|table)$/)?.[1]
       const functionAction = req.url?.match(/^\/api\/function-project\/(save|plan|apply|test|run|table)$/)?.[1]
-      if (req.method !== 'POST' || !functionAction && !['/api/plan', '/api/apply', '/api/database/test', '/api/database/save'].includes(req.url ?? '')) return send(404, {})
+      if (req.method !== 'POST' || !apiAction && !functionAction && !['/api/plan', '/api/apply', '/api/database/test', '/api/database/save', '/api/database/tables'].includes(req.url ?? '')) return send(404, {})
       if (req.headers.origin !== `http://${host}` || req.headers['x-studio-token'] !== token) return send(403, {})
       let total = 0
       const chunks: Buffer[] = []
@@ -135,10 +145,13 @@ async function main() {
         }
         chunks.push(chunk)
       }
-      const { body, approval, base, provider, id, url } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      const { body, approval, base, provider, id, url, input } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
       if (req.url === '/api/database/save') {
         await saveDatabase(root, url)
         return send(200, { saved: true })
+      }
+      if (req.url === '/api/database/tables') {
+        return send(200, { tables: await databaseTables(serverEnvironment(root, 'DATABASE_URL')) })
       }
       if (req.url === '/api/database/test') {
         if (provider !== 'postgres' && provider !== 'sqlite' && provider !== 'neon') return send(400, { error: 'Choose a database provider first.' })
@@ -147,13 +160,55 @@ async function main() {
         return send(200, { connected: true })
       }
       if (typeof body !== 'string') return send(400, { error: 'A blueprint is required.' })
+      const action = apiAction ?? functionAction
+      function applyPlan(fullPlan: ReturnType<typeof plan>, dependencyPlan: ReturnType<typeof installPlan>) {
+        const hash = fingerprint({ fullPlan, dependencyPlan })
+        if (action === 'plan') return send(200, { changes: fullPlan, install: dependencyPlan?.packages ?? [], approval: hash })
+        if (approval !== hash) return send(409, { error: 'Files changed. Preview generation again.' })
+        apply(root, fullPlan, dependencyPlan)
+        return send(200, { applied: fullPlan.length })
+      }
+      if (action === 'table') {
+        const project = apiAction ? parseApiProject(body) : parseFunctionProject(body)
+        await executeDatabase(serverEnvironment(root, 'DATABASE_URL'), tableSql(project.table))
+        return send(200, { created: true })
+      }
+      if (apiAction) {
+        const project = parseApiProject(body)
+        const graph = project.apis.find(item => item.id === id)
+        if (apiAction === 'test' || apiAction === 'run') {
+          if (!graph) throw new Error('Choose an API first.')
+          const database = graph.nodes.some(node => nodeCatalog[node.kind].category === 'database')
+          const url = database ? serverEnvironment(root, 'DATABASE_URL') : undefined
+          return send(200, await testApi(graph, input, apiAction, url))
+        }
+        const before = read(root, apiProjectFile)
+        if (base !== before) return send(409, { error: 'APIs changed on disk. Reload Studio.' })
+        const changes = before === body ? [] : [{ path: apiProjectFile, before, after: body }]
+        if (apiAction === 'save') {
+          apply(root, changes, null)
+          return send(200, { applied: changes.length })
+        }
+        if (!graph) throw new Error('Choose an API first.')
+        const { files, database } = apiFiles(graph, app)
+        const directory = app + '/api/' + graph.id
+        for (const extension of ['js', 'jsx', 'tsx', 'ts', 'mjs', 'cjs']) {
+          if (read(root, directory + '/page.' + extension) !== null ||
+              (extension !== 'ts' && read(root, directory + '/route.' + extension) !== null)) {
+            throw new Error('Route collision in ' + directory)
+          }
+        }
+        const manifest = '.bragwave/api-files.json'
+        const retained = new Set(Object.keys(JSON.parse(read(root, manifest) ?? '{}')).filter(path => !files.has(path)))
+        const fullPlan = [...changes, ...plan(root, files, retained, '', manifest)]
+        const dependencies = database
+          ? { zod: '4.6.7', 'drizzle-orm': '1.0.0-rc.6', ...databaseProviders.postgres.dependencies }
+          : { zod: '4.6.7' }
+        const dependencyPlan = installPlan(root, dependencies)
+        return applyPlan(fullPlan, dependencyPlan)
+      }
       if (functionAction) {
         const project = parseFunctionProject(body)
-        if (functionAction === 'table') {
-          const sql = tableSql(project.table)
-          await executeDatabase(serverEnvironment(root, 'DATABASE_URL'), sql)
-          return send(200, { created: true })
-        }
         if (functionAction === 'test' || functionAction === 'run') {
           const graph = project.functions.find(graph => graph.id === id)
           if (!graph) throw new Error('Choose a function first.')
@@ -188,11 +243,7 @@ async function main() {
         if (![...retained].some(path => path !== oldHelper)) retained.delete(oldHelper)
         const fullPlan = [...changes, ...plan(root, files, retained, prefix, functionManifest, oldHelper)]
         const dependencyPlan = installPlan(root, { 'drizzle-orm': '1.0.0-rc.6', ...databaseProviders.postgres.dependencies })
-        const approvalHash = fingerprint({ fullPlan, dependencyPlan })
-        if (functionAction === 'plan') return send(200, { changes: fullPlan, install: dependencyPlan?.packages ?? [], approval: approvalHash })
-        if (approval !== approvalHash) return send(409, { error: 'Files changed. Preview generation again.' })
-        apply(root, fullPlan, dependencyPlan)
-        return send(200, { applied: fullPlan.length })
+        return applyPlan(fullPlan, dependencyPlan)
       }
       if (base !== undefined && base !== source()) return send(409, { error: 'Blueprint changed on disk. Reload Studio and review the latest version.' })
       const { changes, dependencyPlan } = preview(body)

@@ -1,12 +1,13 @@
 import { create } from 'zustand'
-import { createFunction, functionName, type FunctionGraph, type FunctionProject } from '../src/function-project'
+import { createApi, functionName, type FunctionGraph, type ApiProject } from '../src/function-project'
+import type { DatabaseTable } from '../src/database-tables'
 import type { Trace } from '../src/postgres-functions'
 
-type Tab = 'functions' | 'globals' | 'db-table' | `function:${string}`
+type Tab = 'apis' | 'globals' | 'db-table' | `api:${string}`
 type Change = { path: string; before: string | null; after: string | null }
 type Plan = { changes: Change[]; approval: string; install?: string[] }
 type Studio = {
-  project: FunctionProject | null
+  project: ApiProject | null
   root: string
   base: string | null
   tabs: Tab[]
@@ -20,15 +21,15 @@ type Studio = {
   open: (tab: Tab) => void
   close: (tab: Tab) => void
   select: (id: string) => void
-  edit: (update: (project: FunctionProject) => void) => void
+  edit: (update: (project: ApiProject) => void) => void
   create: (id: string) => boolean
   connect: (url: string, save: boolean) => Promise<boolean>
-  run: (action: 'save' | 'test' | 'run' | 'table' | 'plan' | 'apply', id?: string) => Promise<void>
+  run: (action: 'save' | 'test' | 'run' | 'table' | 'plan' | 'apply', id?: string, input?: unknown) => Promise<void>
 }
 
 async function request<T>(action?: string, payload?: object): Promise<T> {
   const token = document.querySelector<HTMLMetaElement>('meta[name=studio-token]')?.content ?? ''
-  const response = await fetch('/api/' + (action ?? 'function-project'), payload ? {
+  const response = await fetch('/api/' + (action ?? 'api-project'), payload ? {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Studio-Token': token },
     body: JSON.stringify(payload),
   } : undefined)
@@ -37,25 +38,31 @@ async function request<T>(action?: string, payload?: object): Promise<T> {
   return result
 }
 
+export function loadTables() {
+  return request<{ tables: DatabaseTable[] }>('database/tables', {})
+}
+
 export const useStudio = create<Studio>((set, get) => ({
-  project: null, root: '', base: null, tabs: ['functions'], current: 'functions', selected: '',
+  project: null, root: '', base: null, tabs: ['apis'], current: 'apis', selected: '',
   trace: null, plan: null, busy: false, status: '',
   async init() {
     try {
-      const data = await request<{ body: string | null; project: string; graph: FunctionProject }>()
+      const data = await request<{ body: string | null; project: string; graph: ApiProject }>()
       set({ project: data.graph, root: data.project, base: data.body })
     } catch (error) { set({ status: String(error) }) }
   },
   open(current) {
     set(state => ({
       current, tabs: state.tabs.includes(current) ? state.tabs : [...state.tabs, current],
-      selected: '', trace: null, plan: null, status: '',
+      selected: current.startsWith('api:') ?
+        graphById(state.project, current.slice(4))?.nodes.find(node => node.kind === 'httpRequest')?.id ?? '' : '',
+      trace: null, plan: null, status: '',
     }))
   },
   close(tab) {
-    if (tab === 'functions') return
+    if (tab === 'apis') return
     set(state => ({ tabs: state.tabs.filter(item => item !== tab),
-      current: state.current === tab ? 'functions' : state.current, selected: '', trace: null, plan: null }))
+      current: state.current === tab ? 'apis' : state.current, selected: '', trace: null, plan: null }))
   },
   select(selected) { set({ selected }) },
   edit(update) {
@@ -68,12 +75,12 @@ export const useStudio = create<Studio>((set, get) => ({
   create(id) {
     const state = get()
     if (!state.project || state.busy) return false
-    if (!functionName.test(id) || state.project.functions.some(graph => graph.id === id) || state.project.functions.length >= 32) {
-      set({ status: 'Use an available lowercase name such as save-note. You can create up to 32 functions.' })
+    if (!functionName.test(id) || state.project.apis.some(graph => graph.id === id) || state.project.apis.length >= 32) {
+      set({ status: 'Use a unique lowercase route name such as save-note. You can create up to 32 APIs.' })
       return false
     }
-    state.edit(project => project.functions.push(createFunction(id)))
-    state.open(`function:${id}`)
+    state.edit(project => project.apis.push(createApi(id)))
+    state.open(`api:${id}`)
     return true
   },
   async connect(url, save) {
@@ -90,14 +97,14 @@ export const useStudio = create<Studio>((set, get) => ({
       return false
     } finally { set({ busy: false }) }
   },
-  async run(action, id) {
+  async run(action, id, input) {
     const { project, base, plan, busy, current } = get()
     if (!project || busy) return
     const body = JSON.stringify(project, null, 2) + '\n'
     set({ busy: true, status: '', trace: null, plan: action === 'apply' ? plan : null })
     try {
-      const result = await request<{ applied?: number; traces?: Trace[]; changes?: Change[]; approval?: string; install?: string[] }>(
-        'function-project/' + action, { body, base, id, approval: plan?.approval },
+      const result = await request<{ response?: { status: number }; traces?: Trace[]; changes?: Change[]; approval?: string; install?: string[] }>(
+        'api-project/' + action, { body, base, id, input, approval: plan?.approval },
       )
       if (action === 'apply' || action === 'save') set({ base: body })
       if (get().current !== current) return
@@ -110,10 +117,11 @@ export const useStudio = create<Studio>((set, get) => ({
         const failed = trace.some(step => step.error)
         const transaction = failed || action === 'test' ? 'rolled back' : 'committed'
         const status = `${label} ${failed ? 'failed' : 'complete'}.` +
+          (result.response ? ` HTTP ${result.response.status}.` : '') +
           (trace.some(step => step.id === 'postgres') ? ` PostgreSQL transaction ${transaction}.` : '')
         set({ trace, status })
       } else {
-        set({ plan: null, status: action === 'table' ? 'Table is ready.' : action === 'apply' ? 'TypeScript files generated.' : 'Workspace saved.' })
+        set({ plan: null, status: action === 'table' ? 'Table is ready.' : action === 'apply' ? 'Next.js API route generated.' : 'Workspace saved.' })
       }
     } catch (error) {
       if (get().current === current) set({ status: error instanceof Error ? error.message : 'Studio request failed.', plan: null })
@@ -121,6 +129,6 @@ export const useStudio = create<Studio>((set, get) => ({
   },
 }))
 
-export function graphById(project: FunctionProject | null, id: string): FunctionGraph | undefined {
-  return project?.functions.find(graph => graph.id === id)
+export function graphById(project: ApiProject | null, id: string): FunctionGraph | undefined {
+  return project?.apis.find(graph => graph.id === id)
 }

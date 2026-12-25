@@ -1,6 +1,7 @@
-import { defineNode, type NodeField, type NodeValues, type Port } from './node-kit.js'
+import { defineNode, identifier, type NodeField, type NodeValues, type Port } from './node-kit.js'
+import { requestSchema, type RequestField } from './request-schema.js'
 
-export const identifier = /^[A-Za-z][A-Za-z0-9_]{0,62}$/
+export { identifier }
 const sqlKinds = /^(SELECT|INSERT|UPDATE|DELETE)\b/i
 const databaseInputs = [
   { id: 'database', label: 'Database', type: 'postgres', required: true },
@@ -25,7 +26,7 @@ function columnList(columns: string) {
 
 function condition(column: string, parameter: string, values?: NodeValues) {
   if (!identifier.test(parameter) || (values && !Object.hasOwn(values, parameter))) {
-    throw new Error(`Connect a Data or JSON node with the field ${parameter || '(empty)'}.`)
+    throw new Error(`Connect an input with the field ${parameter || '(empty)'}.`)
   }
   return { sql: `${quote(column)} = $${parameter}`, values: values ? { [parameter]: values[parameter] } : {} }
 }
@@ -35,7 +36,35 @@ type JsonSettings = { json: string; fields?: NodeField[] }
 type QuerySettings = { sql: string }
 type Filter = { table: string; column: string; parameter: string }
 type SelectSettings = Filter & { columns: string; limit: number }
-type InsertSettings = { table: string; columns: string }
+export const databaseIdentifier = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/
+export type MappedInsert = {
+  schema: string
+  table: string
+  mappings: { column: string; field: string }[]
+  returning: string[]
+}
+type InsertSettings = MappedInsert | { table: string; columns: string }
+
+function mappedInsert(settings: MappedInsert, values?: NodeValues) {
+  const { schema, table, mappings, returning } = settings
+  if (!table) throw new Error('Choose a table for Insert.')
+  if (!mappings.length) throw new Error('Map at least one column to an HttpRequest field.')
+  const columns = mappings.map(mapping => mapping.column)
+  if (new Set(columns).size !== columns.length || new Set(returning).size !== returning.length) {
+    throw new Error('Choose each insert and return column only once.')
+  }
+  for (const { field } of mappings) {
+    if (values && !Object.hasOwn(values, field)) throw new Error('Choose an existing HttpRequest field for ' + field + '.')
+  }
+  const target = schema ? `"${schema}"."${table}"` : `"${table}"`
+  const names = columns.map(column => `"${column}"`).join(', ')
+  const parameters = mappings.map(mapping => '$' + mapping.field).join(', ')
+  const projection = returning.length ? ' RETURNING ' + returning.map(column => `"${column}"`).join(', ') : ''
+  return {
+    sql: `INSERT INTO ${target} (${names}) VALUES (${parameters})${projection}`,
+    values: values ? Object.fromEntries(mappings.map(({ field }) => [field, values[field]])) : {},
+  }
+}
 
 const validFilter = (settings: unknown): settings is Filter => {
   const value = record(settings)
@@ -46,7 +75,7 @@ const table = { id: 'table', label: 'Table', type: 'text', placeholder: 'items' 
 const columns = { id: 'columns', label: 'Columns', type: 'text', placeholder: 'name, active' } as const
 const filter = [
   { id: 'column', label: 'Condition column', type: 'text', placeholder: 'active' },
-  { id: 'parameter', label: 'Data field to match', type: 'text', placeholder: 'active' },
+  { id: 'parameter', label: 'Request field to match', type: 'text', placeholder: 'active' },
 ] as const
 
 function validFields(fields: unknown): fields is NodeField[] {
@@ -66,6 +95,28 @@ function validJson(value: unknown, depth = 0): boolean {
 }
 
 export const nodeCatalog = {
+  httpRequest: defineNode<{ fields: RequestField[] }>({
+    title: 'HttpRequest', category: 'data', inputs: [],
+    output: { id: 'data', label: 'Validated JSON', type: 'object' },
+    controls: [], defaults: { fields: [{ name: 'name', type: 'string', required: true, trim: true, min: 1 }] },
+    validate(settings): settings is { fields: RequestField[] } {
+      const fields = record(settings).fields
+      if (!Array.isArray(fields)) return false
+      requestSchema(fields)
+      return true
+    },
+    build: ({ fields }, values) => ({ object: requestSchema(fields).schema.parse(values) as NodeValues }),
+  }),
+  httpResponse: defineNode<{ status: number }>({
+    title: 'HttpResponse', category: 'data',
+    inputs: [{ id: 'data', label: 'Body', type: 'object', accepts: ['rows'], required: true }],
+    output: { id: 'response', label: 'JSON response', type: 'response' },
+    controls: [], defaults: { status: 200 },
+    validate(settings): settings is { status: number } {
+      return [200, 201, 202].includes(record(settings).status as number)
+    },
+    build: (_, values) => ({ object: values ?? {} }),
+  }),
   data: defineNode<DataSettings>({
     title: 'Data', category: 'data', inputs: [], output: { id: 'data', label: 'Values', type: 'object' },
     controls: [{ id: 'fields', type: 'fields', label: 'Data values' }],
@@ -100,7 +151,7 @@ export const nodeCatalog = {
   }),
   query: defineNode<QuerySettings>({
     title: 'SQL Query', category: 'database', inputs: databaseInputs, output: rows,
-    controls: [{ id: 'sql', type: 'textarea', label: 'SQL statement', help: 'Use PostgreSQL and named values such as $name from a connected Data or JSON node. Cast values with ::text or ::jsonb when needed.' }],
+    controls: [{ id: 'sql', type: 'textarea', label: 'SQL statement', help: 'Use PostgreSQL and named values such as $name from the connected input. Cast values with ::text or ::jsonb when needed.' }],
     defaults: { sql: 'SELECT 1 AS ready' },
     validate(settings): settings is QuerySettings {
       const sql = record(settings).sql
@@ -128,16 +179,23 @@ export const nodeCatalog = {
     },
   }),
   insert: defineNode<InsertSettings>({
-    title: 'Insert', category: 'database', inputs: dataRequired, output: rows,
-    controls: [table, columns], defaults: { table: 'items', columns: 'name' },
+    title: 'Insert', category: 'database', inputs: dataRequired, output: { id: 'data', label: 'Inserted JSON', type: 'object' },
+    controls: [], defaults: { schema: '', table: '', mappings: [], returning: [] },
     validate(settings): settings is InsertSettings {
       const value = record(settings)
-      return shortText(value.table) && shortText(value.columns)
+      if (!('mappings' in value)) return shortText(value.table) && shortText(value.columns)
+      const validName = (name: unknown) => typeof name === 'string' && databaseIdentifier.test(name)
+      return (value.schema === '' || validName(value.schema)) && (value.table === '' || validName(value.table)) &&
+        Array.isArray(value.mappings) && value.mappings.length <= 256 &&
+        value.mappings.every(item => validName(item?.column) && typeof item.field === 'string' && identifier.test(item.field)) &&
+        Array.isArray(value.returning) && value.returning.length <= 256 &&
+        value.returning.every(name => validName(name) && !['__proto__', 'constructor', 'prototype'].includes(name))
     },
     build: (settings, values) => {
+      if ('mappings' in settings) return mappedInsert(settings, values)
       const names = columnList(settings.columns)
       const identifiers = names.map(quote)
-      for (const name of names) if (values && !Object.hasOwn(values, name)) throw new Error(`Connect a Data or JSON node with the field ${name}.`)
+      for (const name of names) if (values && !Object.hasOwn(values, name)) throw new Error(`Connect an input with the field ${name}.`)
       return { sql: `INSERT INTO ${quote(settings.table)} (${identifiers.join(', ')}) VALUES (${names.map(name => '$' + name).join(', ')}) RETURNING *`,
         values: values ? Object.fromEntries(names.map(name => [name, values[name]])) : {} }
     },
@@ -154,5 +212,5 @@ export const nodeCatalog = {
 }
 
 export type NodeKind = keyof typeof nodeCatalog
-export const nodeKinds = Object.keys(nodeCatalog) as NodeKind[]
+export const nodeKinds: NodeKind[] = (Object.keys(nodeCatalog) as NodeKind[]).filter(kind => kind !== 'data' && kind !== 'json')
 export const isNodeKind = (kind: unknown): kind is NodeKind => typeof kind === 'string' && Object.hasOwn(nodeCatalog, kind)

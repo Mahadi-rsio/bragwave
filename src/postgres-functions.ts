@@ -11,7 +11,7 @@ type Operations = {
   query: (id: string, statement: string, input?: Output) => Promise<Values[]>
 }
 
-function connect(url: string | undefined) {
+export function connect(url: string | undefined) {
   if (!url || !/^postgres(?:ql)?:\/\//i.test(url)) {
     throw new Error('Set DATABASE_URL to a PostgreSQL connection URL in the server environment.')
   }
